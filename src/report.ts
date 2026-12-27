@@ -1,5 +1,6 @@
 import { LOCKFILE_PATH, type Finding, type LockResult } from '@actions-fyi/actions-lock';
 import { createTwoFilesPatch } from 'diff';
+import type { FixCommit } from './fix.ts';
 import { codeBlock, escapeMarkdown } from './markdown.ts';
 
 export interface Annotation {
@@ -103,6 +104,15 @@ export function success(title: string, summary: string): CheckResult {
 
 export function neutral(title: string, summary: string): CheckResult {
   return { conclusion: 'neutral', title, summary };
+}
+
+/** The end of a check whose commit the app corrected. The fix gets a check of its own. */
+export function fixed({ sha, html_url: url }: FixCommit): CheckResult {
+  const commit = url ? `[${sha.slice(0, 7)}](${url})` : sha.slice(0, 7);
+  return neutral(
+    'The lockfile was updated',
+    `The app committed the corrected lockfile as ${commit}, which has its own check.`,
+  );
 }
 
 /** A failure with a reason that may hold text from the repository. */

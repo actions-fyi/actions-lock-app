@@ -2,31 +2,40 @@
 
 A GitHub App that keeps [GitHub Actions lockfiles](https://docs.github.com/actions/concepts/security/workflow-dependency-lockfiles) (`.github/workflows/actions.lock`) correct. It checks every pull request, without a workflow in the repository.
 
-**In development:** the app isn't available to install yet. It checks lockfiles and shows the diff that would fix them, but doesn't commit the fix.
+**In development:** the app isn't available to install yet.
 
 ## What it checks
 
 The check **Actions lockfile** appears on every pull request, and on pushes to the default branch that change a workflow, an action or the lockfile.
 
-| Result  | Meaning                                                                                                                      |
-| ------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Success | The lockfile is correct, or the pull request changes no workflow, action file or lockfile.                                   |
-| Failure | The lockfile needs an update, and the check shows the diff. Or a person has to look, for example because a tag moved.        |
-| Neutral | The repository has workflows but no lockfile yet. This is provisional until it's decided what installing the app does there. |
+| Result  | Meaning                                                                                                                                                                                                               |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Success | The lockfile is correct, or the pull request changes no workflow, action file or lockfile.                                                                                                                            |
+| Failure | The lockfile needs an update that the app can't commit, and the check shows the diff. Or a person has to look, for example because a tag moved.                                                                       |
+| Neutral | The app just committed the corrected lockfile, and the new commit has its own check. Or the repository has workflows but no lockfile yet, which is provisional until it's decided what installing the app does there. |
 
 If GitHub doesn't answer, the app tries again up to three times over about 36 minutes. After that the check fails and asks for a re-run.
+
+## What it commits
+
+The app commits a corrected lockfile to the branch of the pull request, and never writes another file. It only shows the diff when:
+
+- a `uses:` line has to change as well, for example because a new `v4` becomes `v4.2.1`. With `narrow: false`, that `v4` stays as it is and the app can commit the lockfile.
+- the pull request comes from a fork or from the default branch, or it deletes the lockfile.
+- the last commit changed nothing but the lockfile. Otherwise two tools that disagree could overwrite each other forever.
+- the app lacks the permission, or a rule of the repository refuses the commit.
 
 ## Configuration
 
 The app needs no configuration. To change a default, add `.github/actions-lock.yml` to the default branch. The app ignores the version in a pull request.
 
-| Key                     | Default | Effect                                                                                                   |
-| ----------------------- | ------- | -------------------------------------------------------------------------------------------------------- |
-| `mode`                  | `fix`   | `report` never commits, and `off` turns the app off. Until the app can commit, `fix` acts like `report`. |
-| `onboard`               | `true`  | With `false`, workflows and actions that have no entry yet are pointed out but not added.                |
-| `narrow`                | `true`  | A new `v4` becomes the full version, such as `v4.2.1`.                                                   |
-| `migrate-local-actions` | `false` | With `true`, `./…` actions of the repository become `$/…`.                                               |
-| `local-actions`         | `error` | With `warn`, a `./…` action that uses remote actions no longer fails the check.                          |
+| Key                     | Default | Effect                                                                                    |
+| ----------------------- | ------- | ----------------------------------------------------------------------------------------- |
+| `mode`                  | `fix`   | `report` never commits, and `off` turns the app off.                                      |
+| `onboard`               | `true`  | With `false`, workflows and actions that have no entry yet are pointed out but not added. |
+| `narrow`                | `true`  | A new `v4` becomes the full version, such as `v4.2.1`.                                    |
+| `migrate-local-actions` | `false` | With `true`, `./…` actions of the repository become `$/…`.                                |
+| `local-actions`         | `error` | With `warn`, a `./…` action that uses remote actions no longer fails the check.           |
 
 An unknown key or value fails the check.
 
@@ -34,7 +43,7 @@ An unknown key or value fails the check.
 
 One Cloudflare Worker receives the webhooks, checks their signature and puts a job on a queue. The same Worker takes the jobs from the queue, reads the files through GitHub's API and checks them with [`@actions-fyi/actions-lock`](https://github.com/actions-fyi/actions-lock-ts). It runs no code from the repository, and stores nothing but the jobs in the queue.
 
-Each job gets a token for its one repository, which can read its files and write checks, but can't change files.
+Each job gets a token for its one repository, which can read its files and write checks, but can't change files. Only when there is something to commit, the job gets a second token, which can write the lockfile and nothing else.
 
 ## Development
 
@@ -63,5 +72,5 @@ The Worker answers webhooks with the status 503 until it has these secrets, whic
 The GitHub App needs these settings:
 
 - **Webhook URL:** `https://lock.actions.fyi/webhook`
-- **Repository permissions:** Checks (read and write), Contents (read), Pull requests (read)
+- **Repository permissions:** Checks (read and write), Contents (read), Pull requests (read), Single file (read and write) with the path `.github/workflows/actions.lock`
 - **Events:** Pull request, Push, Check run
