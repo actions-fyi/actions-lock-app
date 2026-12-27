@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import type { Job } from '../src/job.ts';
 import type { Secrets } from '../src/secrets.ts';
@@ -32,26 +33,15 @@ interface FakeOptions {
   readonly changed?: readonly string[];
 }
 
-/** A key as GitHub's converted ones look. */
-async function createPrivateKey(): Promise<string> {
-  const { privateKey } = (await crypto.subtle.generateKey(
-    {
-      name: 'RSASSA-PKCS1-v1_5',
-      modulusLength: 2048,
-      publicExponent: new Uint8Array([1, 0, 1]),
-      hash: 'SHA-256',
-    },
-    true,
-    ['sign', 'verify'],
-  )) as CryptoKeyPair;
-  const der = new Uint8Array((await crypto.subtle.exportKey('pkcs8', privateKey)) as ArrayBuffer);
-  const base64 = btoa(String.fromCharCode(...der));
-  return `-----BEGIN PRIVATE KEY-----\n${base64}\n-----END PRIVATE KEY-----`;
+/** A key in the format that GitHub lets people download. */
+function createKey(): string {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  return privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
 }
 
 export const secrets: Secrets = {
   GITHUB_APP_ID: String(APP_ID),
-  GITHUB_PRIVATE_KEY: await createPrivateKey(),
+  GITHUB_PRIVATE_KEY: createKey(),
   GITHUB_WEBHOOK_SECRET: 'webhook secret',
 };
 
