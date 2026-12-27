@@ -1,0 +1,13 @@
+name: Lockfile test
+# Only here to test the app. Not to be merged.
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    if: false
+    steps:
+      - uses: actions/checkout@v6.0.1
+        with:
+          persist-credentials: false
