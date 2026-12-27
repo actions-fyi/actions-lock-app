@@ -9,10 +9,11 @@ import { APP_NAME, REQUEST_LIMIT } from './settings.ts';
 /** Reading is all a check needs. */
 const PERMISSIONS = { checks: 'write', contents: 'read', pull_requests: 'read' } as const;
 /**
- * What a commit needs in addition. The GitHub App's settings limit it to the
- * lockfile. `contents` and `workflows` would allow the same request.
+ * What a commit needs in addition. The GitHub App's settings limit `single_file`
+ * to the lockfile. GitHub refuses it alone, as the lockfile is among the
+ * workflows. Its documentation only names `contents` with `workflows`.
  */
-const WRITE_PERMISSIONS = { single_file: 'write' } as const;
+const WRITE_PERMISSIONS = { single_file: 'write', workflows: 'write' } as const;
 
 type Credentials = Pick<Secrets, 'GITHUB_APP_ID' | 'GITHUB_PRIVATE_KEY'>;
 
@@ -71,8 +72,8 @@ export class RepositoryClient {
   }
 
   /**
-   * Gets a token that can do nothing but write the lockfile. GitHub refuses it
-   * with the status 422 where the app doesn't have that permission.
+   * Gets the token for a commit, which can't read files or write checks. GitHub
+   * refuses it with the status 422 where the app lacks one of its permissions.
    */
   async connectWriter(): Promise<Octokit> {
     return this.#createOctokit(await this.#getToken(WRITE_PERMISSIONS));

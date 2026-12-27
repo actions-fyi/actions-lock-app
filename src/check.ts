@@ -3,8 +3,10 @@ import {
   LOCKFILE_PATH,
   LockfileError,
   WorkflowError,
+  type Finding,
   type LockResult,
 } from '@actions-fyi/actions-lock';
+import { compareWithBase, keepsPins, withLockfile } from './base.ts';
 import { CommitFiles, UnreadableFileError } from './commit-files.ts';
 import { ConfigError, parseConfig, type Config } from './config.ts';
 import type { RepositoryClient } from './github.ts';
@@ -67,13 +69,85 @@ async function changedPaths(
   return undefined;
 }
 
-async function runLock(
+/** The files of the commit that the pull request branched off. */
+async function baseFiles(
+  client: RepositoryClient,
+  { headSha, pullNumber }: Job & { readonly pullNumber: number },
+): Promise<CommitFiles> {
+  const { octokit, repository } = client;
+  const { data: pull } = await octokit.request('GET /repos/{owner}/{repo}/pulls/{pull_number}', {
+    ...repository,
+    pull_number: pullNumber,
+  });
+  const { data } = await octokit.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
+    ...repository,
+    basehead: `${pull.base.sha}...${headSha}`,
+    per_page: 1,
+  });
+  return new CommitFiles(client, data.merge_base_commit.sha);
+}
+
+/** What the library found, limited to what a pull request is responsible for. */
+interface Update extends LockResult {
+  readonly known: readonly Finding[];
+  /** Whether the app may commit the new lockfile. */
+  readonly isCommittable: boolean;
+}
+
+async function lockAll(
   client: RepositoryClient,
   files: CommitFiles,
   config: Config,
-): Promise<LockResult | CheckResult> {
+): Promise<Update> {
+  const result = await lock(files, client.library, config.lock);
+  return { ...result, known: [], isCommittable: false };
+}
+
+/** Updates the lockfile only for what the pull request changes. */
+async function lockChanges(
+  client: RepositoryClient,
+  files: CommitFiles,
+  job: Job & { readonly pullNumber: number },
+  changed: readonly string[] | undefined,
+  config: Config,
+): Promise<Update> {
+  const { paths, start, known, notes, isOwnUpdate } = await compareWithBase(
+    await baseFiles(client, job),
+    files,
+    changed,
+    config.lock,
+  );
+  const { valid, findings, changes }: LockResult = paths.length
+    ? await lock(withLockfile(files, start), client.library, { ...config.lock, paths })
+    : { valid: true, findings: [], changes: new Map() };
+
+  const before = await files.read(LOCKFILE_PATH);
+  const after = changes.has(LOCKFILE_PATH) ? changes.get(LOCKFILE_PATH) : start;
+  const others = [...changes].filter(([path]) => path !== LOCKFILE_PATH);
+  const isNew = valid && after !== before;
+  return {
+    valid,
+    findings: [...findings, ...notes],
+    changes: new Map(isNew ? [...others, [LOCKFILE_PATH, after]] : others),
+    known,
+    isCommittable:
+      isNew &&
+      isOwnUpdate &&
+      !others.length &&
+      // A missing lockfile may have been deleted on purpose.
+      before !== undefined &&
+      after !== undefined &&
+      keepsPins(start, after),
+  };
+}
+
+/** Runs the library, and turns what it can't work with into a result. */
+async function attempt(
+  client: RepositoryClient,
+  run: () => Promise<Update>,
+): Promise<Update | CheckResult> {
   try {
-    const result = await lock(files, client.library, config.lock);
+    const result = await run();
     return client.isOverLimit ? tooManyRequests() : result;
   } catch (error) {
     if (client.isOverLimit) {
@@ -98,28 +172,16 @@ function tooManyRequests(): CheckResult {
 }
 
 /**
- * The new lockfile, when nothing else has to change and there is one to correct.
- * A missing lockfile may have been deleted on purpose.
- */
-async function lockfileFix(
-  { valid, changes }: LockResult,
-  files: CommitFiles,
-): Promise<string | undefined> {
-  return valid && changes.size === 1 && (await files.read(LOCKFILE_PATH)) !== undefined
-    ? changes.get(LOCKFILE_PATH)
-    : undefined;
-}
-
-/**
  * Checks the lockfile of the job's commit. It changes nothing.
  *
  * @throws {UnansweredError} when a later attempt may give an answer.
  */
 export async function checkLockfile(
   client: RepositoryClient,
-  { headSha, pullNumber }: Job,
+  job: Job,
   config: Config | ConfigError,
 ): Promise<Checked> {
+  const { headSha, pullNumber } = job;
   const changed = pullNumber === undefined ? undefined : await changedPaths(client, pullNumber);
   if (changed && !changed.some(affectsLockfile)) {
     return {
@@ -155,7 +217,11 @@ export async function checkLockfile(
     }
   }
 
-  const result = await runLock(client, files, config);
+  const result = await attempt(client, async () =>
+    pullNumber === undefined
+      ? await lockAll(client, files, config)
+      : await lockChanges(client, files, { ...job, pullNumber }, changed, config),
+  );
   if ('conclusion' in result) {
     return { result };
   }
@@ -171,9 +237,9 @@ export async function checkLockfile(
   const texts = await Promise.all(
     [...shown].map(async (path) => [path, await files.read(path)] as const),
   );
-  const lockfile = await lockfileFix(result, files);
+  const lockfile = result.isCommittable ? result.changes.get(LOCKFILE_PATH) : undefined;
   return {
-    result: reportOf(result, new Map(texts)),
+    result: reportOf(result, new Map(texts), result.known),
     ...(lockfile !== undefined && { lockfile }),
   };
 }

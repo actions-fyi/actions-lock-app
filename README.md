@@ -14,12 +14,23 @@ The check **Actions lockfile** appears on every pull request, and on pushes to t
 | Failure | The lockfile needs an update that the app can't commit, and the check shows the diff. Or a person has to look, for example because a tag moved.                                                                       |
 | Neutral | The app just committed the corrected lockfile, and the new commit has its own check. Or the repository has workflows but no lockfile yet, which is provisional until it's decided what installing the app does there. |
 
+On a pull request, the check only covers the workflows that the pull request affects: those it changes, those whose lockfile entries it changes, and those that use an action it changes. Problems in other workflows are listed, but don't fail the check. The check of the default branch covers everything.
+
 If GitHub doesn't answer, the app tries again up to three times over about 36 minutes. After that the check fails and asks for a re-run.
 
 ## What it commits
 
-The app commits a corrected lockfile to the branch of the pull request, and never writes another file. It only shows the diff when:
+A lockfile makes sure that the code you reviewed is the code that runs. So the app only commits what follows from the pull request itself, compared with the commit it branched off:
 
+- An action that the pull request adds, or whose version it changes, gets a new entry, along with the actions it uses in turn.
+- An action that is still used keeps its commit. If the pull request drops its entry, the app restores the commit from before, even if the tag has moved since.
+- Entries that nothing uses any more are removed.
+
+If a pull request itself locks an action to another commit without changing its version, for example after `gh actions-lock --relock`, the app leaves that in place. The check then passes with a warning that names both commits.
+
+The app commits to the branch of the pull request, and never writes another file. It only shows the diff when:
+
+- a workflow that the pull request affects already had a problem before. The update would then also lock actions that the pull request didn't touch.
 - a `uses:` line has to change as well, for example because a new `v4` becomes `v4.2.1`. With `narrow: false`, that `v4` stays as it is and the app can commit the lockfile.
 - the pull request comes from a fork or from the default branch, or it deletes the lockfile.
 - the last commit changed nothing but the lockfile. Otherwise two tools that disagree could overwrite each other forever.
@@ -43,7 +54,7 @@ An unknown key or value fails the check.
 
 One Cloudflare Worker receives the webhooks, checks their signature and puts a job on a queue. The same Worker takes the jobs from the queue, reads the files through GitHub's API and checks them with [`@actions-fyi/actions-lock`](https://github.com/actions-fyi/actions-lock-ts). It runs no code from the repository, and stores nothing but the jobs in the queue.
 
-Each job gets a token for its one repository, which can read its files and write checks, but can't change files. Only when there is something to commit, the job gets a second token, which can write the lockfile and nothing else.
+Each job gets a token for its one repository, which can read its files and write checks, but can't change files. Only when there is something to commit, the job gets a second token, which it only uses to write the lockfile.
 
 ## Development
 
@@ -72,5 +83,5 @@ The Worker answers webhooks with the status 503 until it has these secrets, whic
 The GitHub App needs these settings:
 
 - **Webhook URL:** `https://lock.actions.fyi/webhook`
-- **Repository permissions:** Checks (read and write), Contents (read), Pull requests (read), Single file (read and write) with the path `.github/workflows/actions.lock`
+- **Repository permissions:** Checks (read and write), Contents (read), Pull requests (read), Single file (read and write) with the path `.github/workflows/actions.lock`, Workflows (read and write)
 - **Events:** Pull request, Push, Check run

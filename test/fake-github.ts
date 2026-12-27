@@ -2,9 +2,11 @@ import { generateKeyPairSync } from 'node:crypto';
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import type { Job } from '../src/job.ts';
 import type { Secrets } from '../src/secrets.ts';
+import { actionHandlers, answerQuery, type FakeActions } from './fake-actions.ts';
 
 const API = 'https://api.github.com';
 const HEAD_SHA = 'a'.repeat(40);
+const BASE_SHA = 'd'.repeat(40);
 const WRITE_TOKEN = 'write-token';
 const LOCKFILE_URL = '/contents/.github%2Fworkflows%2Factions.lock';
 
@@ -31,6 +33,8 @@ interface FakeOptions {
   readonly head?: Files;
   /** The files of the default branch. */
   readonly main?: Files;
+  /** The files of the commit that the pull request branched off. `main` when absent. */
+  readonly base?: Files;
   /** The paths the pull request changes. */
   readonly changed?: readonly string[];
   /** Whether the app may write the lockfile. */
@@ -41,6 +45,8 @@ interface FakeOptions {
   readonly pullHead?: Readonly<Record<string, unknown>>;
   /** The files that the checked commit itself changes. */
   readonly lastCommit?: readonly string[];
+  /** The actions that exist. Questions about actions fail when absent. */
+  readonly actions?: FakeActions;
   /** The status GitHub refuses the commit with. */
   readonly writeStatus?: number;
 }
@@ -79,7 +85,8 @@ export class FakeGitHub {
 
   #object(expression: string): unknown {
     const [revision, path = ''] = expression.split(':');
-    const files = (revision === 'HEAD' ? this.#options.main : this.#options.head) ?? {};
+    const { main, base = main, head } = this.#options;
+    const files = (revision === 'HEAD' ? main : revision === BASE_SHA ? base : head) ?? {};
     const text = files[path];
     if (text !== undefined) {
       return { text, isTruncated: false };
@@ -121,14 +128,19 @@ export class FakeGitHub {
       }),
       http.post(`${API}/graphql`, async ({ request }) => {
         const { variables } = (await request.json()) as {
-          readonly variables: { readonly expression?: string };
+          readonly variables: Readonly<Record<string, string>>;
         };
-        // Only the app's own questions are answered, not those about actions.
-        return variables.expression === undefined
-          ? new HttpResponse(null, { status: 502 })
-          : HttpResponse.json({
-              data: { repository: { object: this.#object(variables.expression) } },
-            });
+        const { expression } = variables;
+        const { actions } = this.#options;
+        if (expression === undefined && !actions) {
+          return new HttpResponse(null, { status: 502 });
+        }
+        return HttpResponse.json({
+          data:
+            expression === undefined
+              ? answerQuery(actions ?? {}, variables)
+              : { repository: { object: this.#object(expression) } },
+        });
       }),
       http.get(`${repository}/pulls/5/files`, ({ request }) => {
         const query = new URL(request.url).searchParams;
@@ -148,8 +160,14 @@ export class FakeGitHub {
             repo: { id: 42, default_branch: 'main' },
             ...this.#options.pullHead,
           },
+          base: { sha: 'e'.repeat(40) },
           ...this.#options.pull,
         }),
+      ),
+      http.get(`${repository}/compare/:basehead`, ({ params }) =>
+        params['basehead'] === `${'e'.repeat(40)}...${HEAD_SHA}`
+          ? HttpResponse.json({ merge_base_commit: { sha: BASE_SHA } })
+          : HttpResponse.json({ message: 'Not Found' }, { status: 404 }),
       ),
       http.get(`${repository}/commits/${HEAD_SHA}`, () =>
         HttpResponse.json({
@@ -161,7 +179,13 @@ export class FakeGitHub {
       http.put(`${repository}${LOCKFILE_URL}`, async ({ request }) => {
         const { writeStatus } = this.#options;
         if (writeStatus || request.headers.get('authorization') !== `token ${WRITE_TOKEN}`) {
-          return HttpResponse.json({ message: 'Refused' }, { status: writeStatus ?? 403 });
+          return HttpResponse.json(
+            { message: 'Refused' },
+            {
+              status: writeStatus ?? 403,
+              headers: { 'x-accepted-github-permissions': 'contents=write' },
+            },
+          );
         }
         this.commits.push((await request.json()) as Record<string, string>);
         const sha = 'b'.repeat(40);
@@ -183,6 +207,7 @@ export class FakeGitHub {
         this.checkRuns[index] = run;
         return HttpResponse.json(run);
       }),
+      ...actionHandlers(this.#options.actions ?? {}),
     ];
   }
 }
