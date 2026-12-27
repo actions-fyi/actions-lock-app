@@ -3,7 +3,7 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import worker from '../src/index.ts';
 import type { Job } from '../src/job.ts';
-import { credentials, FakeGitHub, pullRequestJob, type FakeCheckRun } from './fake-github.ts';
+import { secrets, FakeGitHub, pullRequestJob, type FakeCheckRun } from './fake-github.ts';
 import { network } from './setup.ts';
 
 const CONFIG = '.github/actions-lock.yml';
@@ -35,7 +35,7 @@ async function run(
   const batch = createMessageBatch<Job>(queue, [
     { id: 'message', timestamp: new Date(), attempts: 1, body: job },
   ]);
-  await worker.queue(batch, { ...env, ...credentials });
+  await worker.queue(batch, { ...env, ...secrets });
   const { explicitAcks } = await getQueueResult(batch, createExecutionContext());
   return explicitAcks.length ? 'done' : 'retried';
 }

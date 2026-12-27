@@ -1,5 +1,6 @@
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import type { Job } from '../src/job.ts';
+import type { Secrets } from '../src/secrets.ts';
 
 const API = 'https://api.github.com';
 const HEAD_SHA = 'a'.repeat(40);
@@ -48,9 +49,10 @@ async function createPrivateKey(): Promise<string> {
   return `-----BEGIN PRIVATE KEY-----\n${base64}\n-----END PRIVATE KEY-----`;
 }
 
-export const credentials = {
+export const secrets: Secrets = {
   GITHUB_APP_ID: String(APP_ID),
   GITHUB_PRIVATE_KEY: await createPrivateKey(),
+  GITHUB_WEBHOOK_SECRET: 'webhook secret',
 };
 
 export const pullRequestJob: Job = {
