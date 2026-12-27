@@ -1,9 +1,12 @@
 name: Validate
-# Dry-runs the deployment that Cloudflare makes on pushes to main: it validates cloudflare.config.ts
-# and the bundle, without deploying and without Cloudflare credentials. The dry run lives in
-# _cloudflare.yml of actions-fyi/shared-workflows; see there.
+# A workflow template of actions-fyi/.github: a repository with a cloudflare.config.ts adds it
+# from Actions > New workflow. It dry-runs the deployment with cf, without deploying and without
+# Cloudflare credentials. The dry run lives in _cloudflare.yml of actions-fyi/shared-workflows;
+# see there.
 #
-# On pull requests and merge groups it is the gate; on a push to main it only reports.
+# On pull requests and merge groups it is the gate; on a push to the default branch it only
+# reports. A repository that adds it gets a copy, which doesn't follow later changes to the
+# template.
 on:
   pull_request:
   merge_group:
@@ -17,5 +20,5 @@ jobs:
     name: Cloudflare
     # What the jobs of _cloudflare.yml declare; a called job can't get more.
     permissions:
-      contents: read # Read the Cloudflare config and check the repository out
+      contents: read # Read cloudflare.config.ts and check the repository out
     uses: actions-fyi/shared-workflows/.github/workflows/_cloudflare.yml@v16.1.0
