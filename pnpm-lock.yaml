@@ -186,8 +186,8 @@ importers:
   .:
     dependencies:
       '@actions-fyi/actions-lock':
-        specifier: 0.1.1
-        version: 0.1.1
+        specifier: 0.2.0
+        version: 0.2.0
       '@octokit/auth-app':
         specifier: 8.3.1
         version: 8.3.1
@@ -234,8 +234,8 @@ importers:
 
 packages:
 
-  '@actions-fyi/actions-lock@0.1.1':
-    resolution: {integrity: sha512-H1c56EXcqL87wamKHU9hJWyyiCIdjlq6wBbhvmFtO410pMYh/HCTJVkhmXxQnptw7zsZ83fVUHLt3a7aPo133A==}
+  '@actions-fyi/actions-lock@0.2.0':
+    resolution: {integrity: sha512-FCalA4vGyyR5OSrwCl/A8ln8k4n2jLQTgBegCaPcXsBKDq+SaDnxyLIm5J0j+93r5cazVtCsGvcKfZD7FBsE8Q==}
     engines: {node: '>=22.12'}
 
   '@cloudflare/build-output-utils@1.0.5':
@@ -1699,7 +1699,7 @@ packages:
 
 snapshots:
 
-  '@actions-fyi/actions-lock@0.1.1':
+  '@actions-fyi/actions-lock@0.2.0':
     dependencies:
       yaml: 2.9.1
 
