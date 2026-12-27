@@ -28,7 +28,7 @@ A lockfile makes sure that the code you reviewed is the code that runs. So the a
 
 If a pull request itself locks an action to another commit without changing its version, for example after `gh actions-lock --relock`, the app leaves that in place. The check then passes with a warning that names both commits.
 
-The app commits to the branch of the pull request, and never writes another file. It only shows the diff when:
+The app commits to the branch of the pull request, and never writes another file. It only shows the diff, and says why, when:
 
 - a workflow that the pull request affects already had a problem before. The update would then also lock actions that the pull request didn't touch.
 - a `uses:` line has to change as well, for example because a new `v4` becomes `v4.2.1`. With `narrow: false`, that `v4` stays as it is and the app can commit the lockfile.

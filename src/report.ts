@@ -24,7 +24,8 @@ export interface CheckResult {
 export type Texts = ReadonlyMap<string, string | undefined>;
 
 /** GitHub takes 65,535 characters in each field, and 50 annotations at a time. */
-const MAX_FIELD_LENGTH = 65_000;
+const MAX_FIELD_LENGTH = 64_000;
+const MAX_REASON_LENGTH = 300;
 const MAX_ANNOTATIONS = 50;
 const MAX_ANNOTATION_LENGTH = 4000;
 /** Beyond this many changed lines a diff costs too much time. */
@@ -113,6 +114,12 @@ export function fixed({ sha, html_url: url }: FixCommit): CheckResult {
     'The lockfile was updated',
     `The app committed the corrected lockfile as ${commit}, which has its own check.`,
   );
+}
+
+/** Adds why the app left a correction to people. */
+export function uncommitted(result: CheckResult, reason: string): CheckResult {
+  const sentence = `The app didn’t commit this itself, because ${escapeMarkdown(reason.slice(0, MAX_REASON_LENGTH))}.`;
+  return { ...result, summary: `${sentence}\n\n${result.summary}` };
 }
 
 /** A failure with a reason that may hold text from the repository. */
