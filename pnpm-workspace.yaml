@@ -3,5 +3,6 @@ allowBuilds:
   esbuild: false
   msw: false
   workerd: false
+# Our own releases don't wait a day, as in the organization's Renovate preset.
 minimumReleaseAgeExclude:
-  - '@actions-fyi/actions-lock@0.1.1'
+  - '@actions-fyi/*'
