@@ -1,0 +1,7 @@
+# Neither needs its build script: the packages bring the binaries along.
+allowBuilds:
+  esbuild: false
+  msw: false
+  workerd: false
+minimumReleaseAgeExclude:
+  - '@actions-fyi/actions-lock@0.1.1'

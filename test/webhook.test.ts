@@ -1,0 +1,102 @@
+import { sign } from '@octokit/webhooks-methods';
+import { env } from 'cloudflare:workers';
+import { describe, expect, it, vi } from 'vitest';
+import worker from '../src/index.ts';
+import type { Job } from '../src/job.ts';
+
+const SECRET = 'webhook secret';
+const SHA = 'b'.repeat(40);
+const common = {
+  installation: { id: 7 },
+  repository: { id: 42, name: 'demo', default_branch: 'main', owner: { login: 'octo' } },
+};
+const job = {
+  installationId: 7,
+  repository: { id: 42, owner: 'octo', name: 'demo' },
+  headSha: SHA,
+};
+
+interface Delivery {
+  readonly event: string;
+  readonly payload: unknown;
+  readonly signature?: string;
+}
+
+async function deliver({
+  event,
+  payload,
+  signature,
+}: Delivery): Promise<{ readonly status: number; readonly jobs: readonly Job[] }> {
+  const body = JSON.stringify(payload);
+  const send = vi.spyOn(env.JOBS, 'send').mockResolvedValue({} as QueueSendResponse);
+  send.mockClear();
+  const request = new Request<unknown, IncomingRequestCfProperties>('https://example.com/webhook', {
+    method: 'POST',
+    headers: {
+      'x-github-event': event,
+      'x-hub-signature-256': signature ?? (await sign(SECRET, body)),
+    },
+    body,
+  });
+  const response = await worker.fetch(request, {
+    ...env,
+    JOBS: env.JOBS,
+    GITHUB_WEBHOOK_SECRET: SECRET,
+  });
+  return { status: response.status, jobs: send.mock.calls.map(([sent]) => sent) };
+}
+
+function pullRequest(action: string, changes = {}): Delivery {
+  const payload = { ...common, action, changes, pull_request: { number: 5, head: { sha: SHA } } };
+  return { event: 'pull_request', payload };
+}
+
+function push(path: string, fields = {}): Delivery {
+  const commits = [{ added: [], modified: [path], removed: [] }];
+  const payload = { ref: 'refs/heads/main', after: SHA, deleted: false, forced: false, commits };
+  return { event: 'push', payload: { ...common, ...payload, ...fields } };
+}
+
+function checkRun(action: string, externalId: string | null): Delivery {
+  const run = { head_sha: SHA, external_id: externalId };
+  return { event: 'check_run', payload: { ...common, action, check_run: run } };
+}
+
+const WORKFLOW = '.github/workflows/ci.yml';
+
+describe('a webhook', () => {
+  it.each([
+    ['an opened pull request', pullRequest('opened'), { ...job, pullNumber: 5 }],
+    ['new commits', pullRequest('synchronize'), { ...job, pullNumber: 5 }],
+    ['another target branch', pullRequest('edited', { base: {} }), { ...job, pullNumber: 5 }],
+    ['a push that changes a workflow', push(WORKFLOW), job],
+    ['a push that changes an action', push('tools/build/action.yaml'), job],
+    ['a forced push, which hides changes', push('README.md', { forced: true }), job],
+    ['a re-run for a pull request', checkRun('rerequested', 'pull/5'), { ...job, pullNumber: 5 }],
+    ['a re-run for a push', checkRun('rerequested', 'push'), job],
+  ])('queues a job for %s', async (_, delivery, expected) => {
+    expect(await deliver(delivery)).toEqual({ status: 202, jobs: [expected] });
+  });
+
+  it.each([
+    ['a closed pull request', pullRequest('closed')],
+    ['a new title', pullRequest('edited', { title: {} })],
+    ['a push that changes other files', push('README.md')],
+    ['a push to another branch', push(WORKFLOW, { ref: 'refs/heads/topic' })],
+    ['a deleted branch', push(WORKFLOW, { deleted: true })],
+    ['a completed check', checkRun('completed', 'pull/5')],
+    ['a check with an unknown subject', checkRun('rerequested', 'pull/x')],
+    ['an event it does not handle', { event: 'ping', payload: { zen: 'Keep it simple.' } }],
+  ])('queues nothing for %s', async (_, delivery) => {
+    expect(await deliver(delivery)).toEqual({ status: 200, jobs: [] });
+  });
+
+  it.each([
+    ['wrong', `sha256=${'0'.repeat(64)}`],
+    ['malformed', 'sha256=x'],
+    ['missing', ''],
+  ])('is refused when its signature is %s', async (_, signature) => {
+    const delivery = { ...pullRequest('opened'), signature };
+    expect(await deliver(delivery)).toEqual({ status: 401, jobs: [] });
+  });
+});

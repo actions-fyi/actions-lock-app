@@ -1,0 +1,6 @@
+.cloudflare/
+.dev.vars*
+.env*
+coverage/
+dist/
+node_modules/

@@ -1,0 +1,157 @@
+import { LOCKFILE_PATH, type Finding, type LockResult } from '@actions-fyi/actions-lock';
+import { createTwoFilesPatch } from 'diff';
+import { codeBlock, escapeMarkdown } from './markdown.ts';
+
+export interface Annotation {
+  readonly path: string;
+  readonly start_line: number;
+  readonly end_line: number;
+  readonly annotation_level: 'notice' | 'warning' | 'failure';
+  readonly message: string;
+}
+
+/** How a check run ends. */
+export interface CheckResult {
+  readonly conclusion: 'success' | 'neutral' | 'failure';
+  readonly title: string;
+  readonly summary: string;
+  readonly text?: string;
+  readonly annotations?: readonly Annotation[];
+}
+
+/** Text of the checked commit by path. Undefined for a file that isn't there. */
+export type Texts = ReadonlyMap<string, string | undefined>;
+
+/** GitHub takes 65,535 characters in each field, and 50 annotations at a time. */
+const MAX_FIELD_LENGTH = 65_000;
+const MAX_ANNOTATIONS = 50;
+const MAX_ANNOTATION_LENGTH = 4000;
+/** Beyond this many changed lines a diff costs too much time. */
+const MAX_EDIT_LENGTH = 5000;
+
+const LEVELS = { error: 'failure', warning: 'warning', info: 'notice', ok: 'notice' } as const;
+const SEVERITIES = ['error', 'warning', 'info'] as const;
+const LABELS = { error: 'Error', warning: 'Warning', info: 'Note' } as const;
+
+const HOW_TO_FIX = 'Run `gh actions-lock` and commit what it changes';
+
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
+/** The first line whose `uses:` names the action, else the first line. */
+function lineOf(text: string | undefined, dependency: string | undefined): number {
+  if (!text || !dependency) {
+    return 1;
+  }
+  const name = dependency.toLowerCase();
+  const index = text
+    .split('\n')
+    .findIndex((line) => line.includes('uses') && line.toLowerCase().includes(name));
+  return Math.max(index, 0) + 1;
+}
+
+function annotate(finding: Finding, texts: Texts): Annotation {
+  const { workflow, dependency, severity, detail, remediation } = finding;
+  const line = lineOf(workflow && texts.get(workflow), dependency);
+  return {
+    path: workflow ?? LOCKFILE_PATH,
+    start_line: line,
+    end_line: line,
+    annotation_level: LEVELS[severity],
+    message: [detail, remediation].filter(Boolean).join('\n\n').slice(0, MAX_ANNOTATION_LENGTH),
+  };
+}
+
+function describe({ severity, workflow, detail, remediation }: Finding): string {
+  const label = severity === 'ok' ? LABELS.info : LABELS[severity];
+  const place = workflow ? ` in ${escapeMarkdown(workflow)}` : '';
+  const advice = remediation ? `<br>${escapeMarkdown(remediation)}` : '';
+  return `- **${label}**${place}: ${escapeMarkdown(detail)}${advice}`;
+}
+
+/** Joins lines up to the length GitHub takes, and says how many are left out. */
+function joinLines(lines: readonly string[]): string {
+  let length = 0;
+  const fitting = lines.findIndex((line) => (length += line.length + 1) > MAX_FIELD_LENGTH);
+  return fitting < 0
+    ? lines.join('\n')
+    : [...lines.slice(0, fitting), `\n${lines.length - fitting} more are not shown.`].join('\n');
+}
+
+/** A patch that `git apply` takes. Undefined when it is too long to show. */
+function patchOf(changes: LockResult['changes'], texts: Texts): string | undefined {
+  const patches = [...changes].map(([path, after]) => {
+    const before = texts.get(path);
+    return createTwoFilesPatch(
+      before === undefined ? '/dev/null' : `a/${path}`,
+      after === undefined ? '/dev/null' : `b/${path}`,
+      before ?? '',
+      after ?? '',
+      undefined,
+      undefined,
+      { maxEditLength: MAX_EDIT_LENGTH },
+    )?.replace(/^=+\n/, '');
+  });
+  const patch = patches.join('');
+  return patches.includes(undefined) || patch.length > MAX_FIELD_LENGTH ? undefined : patch;
+}
+
+export function success(title: string, summary: string): CheckResult {
+  return { conclusion: 'success', title, summary };
+}
+
+export function neutral(title: string, summary: string): CheckResult {
+  return { conclusion: 'neutral', title, summary };
+}
+
+/** A failure with a reason that may hold text from the repository. */
+export function failure(title: string, reason: string): CheckResult {
+  return {
+    conclusion: 'failure',
+    title,
+    summary: escapeMarkdown(reason).slice(0, MAX_FIELD_LENGTH),
+  };
+}
+
+/** Turns what the library found into the result people see. */
+export function reportOf({ valid, findings, changes }: LockResult, texts: Texts): CheckResult {
+  const shown = SEVERITIES.flatMap((severity) =>
+    findings.filter((finding) => finding.severity === severity),
+  );
+  const details = shown.map(describe);
+  const annotations = shown.slice(0, MAX_ANNOTATIONS).map((finding) => annotate(finding, texts));
+  if (!valid) {
+    const errors = findings.filter(({ severity }) => severity === 'error');
+    return {
+      conclusion: 'failure',
+      title: `${plural(errors.length, 'problem')} to look at`,
+      summary: joinLines(['The lockfile can’t be updated until these are solved.\n', ...details]),
+      annotations,
+    };
+  }
+  if (!changes.size) {
+    const warnings = findings.filter(({ severity }) => severity === 'warning');
+    return {
+      conclusion: 'success',
+      title: warnings.length
+        ? `The lockfile is correct, with ${plural(warnings.length, 'warning')}`
+        : 'The lockfile is correct',
+      summary: joinLines([
+        'Every action is locked to a commit that GitHub confirms.\n',
+        ...details,
+      ]),
+      annotations,
+    };
+  }
+  const patch = patchOf(changes, texts);
+  const files = [...changes.keys()].map((path) => `- ${escapeMarkdown(path)}`);
+  const advice = patch === undefined ? '' : ', or apply the diff below';
+  return {
+    conclusion: 'failure',
+    title: 'The lockfile needs an update',
+    summary: joinLines([`${HOW_TO_FIX}${advice}. These files change:\n`, ...files, '', ...details]),
+    ...(patch !== undefined && { text: codeBlock('diff', patch) }),
+    annotations,
+  };
+}

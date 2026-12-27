@@ -125,6 +125,12 @@ remotes:
     jobPermissions:
       rerun:
         actions: write
+  actions-fyi/shared-workflows/.github/workflows/_oxfmt.yml@v14.1.2:
+    sha: 7a1eb74d06380e484e00a354a47e3814da4790bb
+    kind: workflow
+    jobPermissions:
+      oxfmt:
+        contents: read
   actions-fyi/shared-workflows/.github/workflows/_pr-metadata.yml@v14.1.2:
     sha: 7a1eb74d06380e484e00a354a47e3814da4790bb
     kind: workflow
@@ -283,6 +289,34 @@ remotes:
         issues: read
       apply:
         issues: write
+  actions-fyi/shared-workflows/.github/workflows/_typescript.yml@v14.1.2:
+    sha: 7a1eb74d06380e484e00a354a47e3814da4790bb
+    kind: workflow
+    inputs:
+      scripts:
+        type: string
+        default: typecheck lint format:check build test
+      working-directory:
+        type: string
+        default: .
+      coverage-file:
+        type: string
+        default: coverage/cobertura-coverage.xml
+      coverage-language:
+        type: string
+        default: typescript
+      minor-types:
+        type: string
+        default: feat refactor
+    jobPermissions:
+      project:
+        contents: read
+      check:
+        contents: read
+      api:
+        contents: read
+      api-level:
+        pull-requests: read
   actions-fyi/shared-workflows/.github/workflows/_vulncheck-upload.yml@v14.1.2:
     sha: 7a1eb74d06380e484e00a354a47e3814da4790bb
     kind: workflow

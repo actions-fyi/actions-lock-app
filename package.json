@@ -1,0 +1,41 @@
+{
+  "name": "actions-lock-app",
+  "private": true,
+  "description": "GitHub App that keeps GitHub Actions lockfiles correct in pull requests",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/actions-fyi/actions-lock-app.git"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "cf build",
+    "dev": "cf dev",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "test": "vitest run",
+    "typecheck": "cf workers types && tsc --noEmit"
+  },
+  "dependencies": {
+    "@actions-fyi/actions-lock": "0.1.1",
+    "@octokit/auth-app": "8.3.1",
+    "@octokit/core": "7.0.8",
+    "@octokit/webhooks-methods": "6.0.0",
+    "diff": "10.0.1",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.2.3",
+    "@cloudflare/vitest-plugin": "1.13.2",
+    "@msw/cloudflare": "0.2.0",
+    "cf": "1.4.0",
+    "msw": "3.0.13",
+    "oxfmt": "0.84.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": ">=22.19"
+  },
+  "packageManager": "pnpm@12.31.0"
+}
