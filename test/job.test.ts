@@ -173,3 +173,74 @@ describe('a job', () => {
     ]);
   });
 });
+
+describe('a fix', () => {
+  const outdated = {
+    head: { [WORKFLOW]: RUN_ONLY, [LOCKFILE]: EMPTY_LOCK },
+    main: { [LOCKFILE]: LOCK },
+    changed: [WORKFLOW],
+    canWrite: true,
+  };
+
+  it('is committed to the branch of the pull request', async () => {
+    const github = new FakeGitHub(outdated);
+    expect(await run(github)).toBe('done');
+    expect(github.commits).toMatchObject([{ branch: 'feature', sha: 'blob' }]);
+    expect(Buffer.from(github.commits[0]?.['content'] ?? '', 'base64').toString()).toBe(LOCK);
+    expect(github.checkRuns).toMatchObject([
+      { conclusion: 'neutral', output: { title: 'The lockfile was updated' } },
+    ]);
+    expect(github.tokenRequests[1]).toEqual({
+      repository_ids: [42],
+      permissions: { single_file: 'write' },
+    });
+  });
+
+  it.each([
+    ['the app lacks the permission', { canWrite: false }],
+    ['GitHub refuses the commit', { writeStatus: 403 }],
+    ['the lockfile changed on the branch', { writeStatus: 409 }],
+    ['the config only asks for reports', { main: { [LOCKFILE]: LOCK, [CONFIG]: 'mode: report' } }],
+    ['the pull request is closed', { pull: { state: 'closed' } }],
+    ['it comes from a fork', { pullHead: { repo: { id: 43, default_branch: 'main' } } }],
+    ['the fork is gone', { pullHead: { repo: null } }],
+    ['it comes from the default branch', { pullHead: { ref: 'main' } }],
+    ['the branch moved', { pullHead: { sha: 'c'.repeat(40) } }],
+    ['the last commit only wrote the lockfile', { lastCommit: [LOCKFILE] }],
+    ['the pull request deletes the lockfile', { head: { [WORKFLOW]: RUN_ONLY } }],
+  ])('is only shown when %s', async (_, options) => {
+    const github = new FakeGitHub({ ...outdated, ...options });
+    expect(await run(github)).toBe('done');
+    expect(github.commits).toEqual([]);
+    expect(github.checkRuns).toMatchObject([
+      { conclusion: 'failure', output: { title: 'The lockfile needs an update' } },
+    ]);
+  });
+
+  it('is only shown when a workflow has to change too', async () => {
+    const head = {
+      [WORKFLOW]: RUN_ONLY.replace('run: make', 'uses: ./tools/build'),
+      [LOCKFILE]: EMPTY_LOCK,
+      'tools/build/action.yml': 'runs:\n  using: composite\n  steps:\n    - run: make\n',
+    };
+    const main = { [LOCKFILE]: LOCK, [CONFIG]: 'migrate-local-actions: true' };
+    const github = new FakeGitHub({ ...outdated, head, main });
+    expect(await run(github)).toBe('done');
+    expect(github.commits).toEqual([]);
+    expect(github.checkRuns[0]?.output?.summary).toContain('ci&#46;yml');
+  });
+
+  it('is never committed for a push', async () => {
+    const { pullNumber: _, ...job } = pullRequestJob;
+    const github = new FakeGitHub(outdated);
+    expect(await run(github, { job })).toBe('done');
+    expect(github.commits).toEqual([]);
+    expect(github.checkRuns).toMatchObject([{ conclusion: 'failure' }]);
+  });
+
+  it('is tried again when GitHub has a problem', async () => {
+    const github = new FakeGitHub({ ...outdated, writeStatus: 502 });
+    expect(await run(github)).toBe('retried');
+    expect(github.checkRuns).toMatchObject([{ status: 'in_progress' }]);
+  });
+});

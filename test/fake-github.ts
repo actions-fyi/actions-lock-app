@@ -5,6 +5,8 @@ import type { Secrets } from '../src/secrets.ts';
 
 const API = 'https://api.github.com';
 const HEAD_SHA = 'a'.repeat(40);
+const WRITE_TOKEN = 'write-token';
+const LOCKFILE_URL = '/contents/.github%2Fworkflows%2Factions.lock';
 
 export const APP_ID = 123;
 
@@ -31,6 +33,16 @@ interface FakeOptions {
   readonly main?: Files;
   /** The paths the pull request changes. */
   readonly changed?: readonly string[];
+  /** Whether the app may write the lockfile. */
+  readonly canWrite?: boolean;
+  /** What differs from an open pull request of the same repository. */
+  readonly pull?: Readonly<Record<string, unknown>>;
+  /** What differs in its head. */
+  readonly pullHead?: Readonly<Record<string, unknown>>;
+  /** The files that the checked commit itself changes. */
+  readonly lastCommit?: readonly string[];
+  /** The status GitHub refuses the commit with. */
+  readonly writeStatus?: number;
 }
 
 /** A key in the format that GitHub lets people download. */
@@ -57,6 +69,8 @@ export class FakeGitHub {
   readonly checkRuns: FakeCheckRun[] = [];
   /** What the app asked for with each token. */
   readonly tokenRequests: unknown[] = [];
+  /** The commits the app made. */
+  readonly commits: Readonly<Record<string, string>>[] = [];
   readonly #options: FakeOptions;
 
   constructor(options: FakeOptions) {
@@ -84,11 +98,20 @@ export class FakeGitHub {
     const repository = `${API}/repos/octo/demo`;
     return [
       http.post(`${API}/app/installations/7/access_tokens`, async ({ request }) => {
-        this.tokenRequests.push(await request.json());
+        const body = (await request.json()) as {
+          readonly permissions: Readonly<Record<string, string>>;
+        };
+        this.tokenRequests.push(body);
+        if (body.permissions['single_file'] && !this.#options.canWrite) {
+          return HttpResponse.json(
+            { message: 'The permissions requested are not granted to this installation.' },
+            { status: 422 },
+          );
+        }
         const expires = new Date(Date.now() + 3_600_000).toISOString();
         return HttpResponse.json(
           {
-            token: 'token',
+            token: body.permissions['single_file'] ? WRITE_TOKEN : 'token',
             expires_at: expires,
             permissions: {},
             repository_selection: 'selected',
@@ -115,6 +138,36 @@ export class FakeGitHub {
         return HttpResponse.json(
           changed.slice(start, start + size).map((filename) => ({ filename })),
         );
+      }),
+      http.get(`${repository}/pulls/5`, () =>
+        HttpResponse.json({
+          state: 'open',
+          head: {
+            sha: HEAD_SHA,
+            ref: 'feature',
+            repo: { id: 42, default_branch: 'main' },
+            ...this.#options.pullHead,
+          },
+          ...this.#options.pull,
+        }),
+      ),
+      http.get(`${repository}/commits/${HEAD_SHA}`, () =>
+        HttpResponse.json({
+          sha: HEAD_SHA,
+          files: (this.#options.lastCommit ?? ['src/index.ts']).map((filename) => ({ filename })),
+        }),
+      ),
+      http.get(`${repository}${LOCKFILE_URL}`, () => HttpResponse.json({ sha: 'blob' })),
+      http.put(`${repository}${LOCKFILE_URL}`, async ({ request }) => {
+        const { writeStatus } = this.#options;
+        if (writeStatus || request.headers.get('authorization') !== `token ${WRITE_TOKEN}`) {
+          return HttpResponse.json({ message: 'Refused' }, { status: writeStatus ?? 403 });
+        }
+        this.commits.push((await request.json()) as Record<string, string>);
+        const sha = 'b'.repeat(40);
+        return HttpResponse.json({
+          commit: { sha, html_url: `https://github.com/octo/demo/commit/${sha}` },
+        });
       }),
       http.get(`${repository}/commits/${HEAD_SHA}/check-runs`, () =>
         HttpResponse.json({ total_count: this.checkRuns.length, check_runs: this.checkRuns }),

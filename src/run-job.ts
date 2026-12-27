@@ -1,15 +1,18 @@
 import { completeCheckRun, openCheckRun } from './check-run.ts';
 import { checkLockfile, readConfig } from './check.ts';
 import { ConfigError } from './config.ts';
+import { commitLockfile } from './fix.ts';
 import { RepositoryClient } from './github.ts';
 import type { Job } from './job.ts';
-import { failure } from './report.ts';
+import { failure, fixed } from './report.ts';
 
 type Credentials = Parameters<typeof RepositoryClient.connect>[1];
 
 export interface JobOutcome {
   readonly outcome: string;
   readonly requests: number;
+  /** The fix commit, or why there is none. */
+  readonly fix?: string;
 }
 
 /** Runs a job. Running it again does no harm. */
@@ -20,9 +23,19 @@ export async function runJob(job: Job, credentials: Credentials): Promise<JobOut
     return { outcome: 'off', requests: client.requests };
   }
   const checkRun = await openCheckRun(client, job);
-  const result = await checkLockfile(client, job, config);
-  await completeCheckRun(client, checkRun, result);
-  return { outcome: result.conclusion, requests: client.requests };
+  const { result, lockfile } = await checkLockfile(client, job, config);
+  if (lockfile === undefined || config instanceof ConfigError || config.mode !== 'fix') {
+    await completeCheckRun(client, checkRun, result);
+    return { outcome: result.conclusion, requests: client.requests };
+  }
+  const fix = await commitLockfile(client, job, lockfile);
+  const isFixed = typeof fix !== 'string';
+  await completeCheckRun(client, checkRun, isFixed ? fixed(fix) : result);
+  return {
+    outcome: isFixed ? 'fixed' : result.conclusion,
+    fix: isFixed ? fix.sha : fix,
+    requests: client.requests,
+  };
 }
 
 /** Ends the check of a job whose attempts all failed, so that it never hangs. */

@@ -6,10 +6,17 @@ import type { Job } from './job.ts';
 import type { Secrets } from './secrets.ts';
 import { APP_NAME, REQUEST_LIMIT } from './settings.ts';
 
-/** Reading is all a job needs until the app commits fixes. */
+/** Reading is all a check needs. */
 const PERMISSIONS = { checks: 'write', contents: 'read', pull_requests: 'read' } as const;
+/**
+ * What a commit needs in addition. The GitHub App's settings limit it to the
+ * lockfile. `contents` and `workflows` would allow the same request.
+ */
+const WRITE_PERMISSIONS = { single_file: 'write' } as const;
 
 type Credentials = Pick<Secrets, 'GITHUB_APP_ID' | 'GITHUB_PRIVATE_KEY'>;
+
+type GetToken = (permissions: typeof PERMISSIONS | typeof WRITE_PERMISSIONS) => Promise<string>;
 
 /** GitHub as one job sees it: one repository, and a limited number of requests. */
 export class RepositoryClient {
@@ -18,18 +25,19 @@ export class RepositoryClient {
   readonly repository: { readonly owner: string; readonly repo: string };
   /** What the library asks GitHub with. */
   readonly library: GitHubClient;
+  readonly #getToken: GetToken;
   #requests = 0;
 
-  private constructor(token: string, appId: number, { owner, name }: Job['repository']) {
+  private constructor(
+    token: string,
+    getToken: GetToken,
+    appId: number,
+    { owner, name }: Job['repository'],
+  ) {
+    this.#getToken = getToken;
     this.appId = appId;
     this.repository = { owner, repo: name };
-    this.octokit = new Octokit({ auth: token, userAgent: APP_NAME });
-    this.octokit.hook.before('request', () => {
-      this.#requests++;
-      if (this.isOverLimit) {
-        throw new Error('The job sent too many requests');
-      }
-    });
+    this.octokit = this.#createOctokit(token);
     this.library = {
       rest: async (route, parameters) => (await this.octokit.request(route, parameters)).data,
       graphql: async (query, variables) => await this.octokit.graphql(query, variables),
@@ -45,13 +53,40 @@ export class RepositoryClient {
         .export({ type: 'pkcs8', format: 'pem' })
         .toString(),
     });
-    const { token } = await auth({
-      type: 'installation',
-      installationId: job.installationId,
-      repositoryIds: [job.repository.id],
-      permissions: PERMISSIONS,
+    const getToken: GetToken = async (permissions) => {
+      const { token } = await auth({
+        type: 'installation',
+        installationId: job.installationId,
+        repositoryIds: [job.repository.id],
+        permissions,
+      });
+      return token;
+    };
+    return new RepositoryClient(
+      await getToken(PERMISSIONS),
+      getToken,
+      Number(credentials.GITHUB_APP_ID),
+      job.repository,
+    );
+  }
+
+  /**
+   * Gets a token that can do nothing but write the lockfile. GitHub refuses it
+   * with the status 422 where the app doesn't have that permission.
+   */
+  async connectWriter(): Promise<Octokit> {
+    return this.#createOctokit(await this.#getToken(WRITE_PERMISSIONS));
+  }
+
+  #createOctokit(token: string): Octokit {
+    const octokit = new Octokit({ auth: token, userAgent: APP_NAME });
+    octokit.hook.before('request', () => {
+      this.#requests++;
+      if (this.isOverLimit) {
+        throw new Error('The job sent too many requests');
+      }
     });
-    return new RepositoryClient(token, Number(credentials.GITHUB_APP_ID), job.repository);
+    return octokit;
   }
 
   get requests(): number {

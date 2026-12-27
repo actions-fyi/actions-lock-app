@@ -17,6 +17,12 @@ export class UnansweredError extends Error {
   override readonly name = 'UnansweredError';
 }
 
+/** What a check found, with the fix when the lockfile alone needs one. */
+export interface Checked {
+  readonly result: CheckResult;
+  readonly lockfile?: string;
+}
+
 const PAGE_SIZE = 100;
 /** GitHub lists no more than 3,000 files of a pull request. */
 const MAX_PAGES = 30;
@@ -92,6 +98,19 @@ function tooManyRequests(): CheckResult {
 }
 
 /**
+ * The new lockfile, when nothing else has to change and there is one to correct.
+ * A missing lockfile may have been deleted on purpose.
+ */
+async function lockfileFix(
+  { valid, changes }: LockResult,
+  files: CommitFiles,
+): Promise<string | undefined> {
+  return valid && changes.size === 1 && (await files.read(LOCKFILE_PATH)) !== undefined
+    ? changes.get(LOCKFILE_PATH)
+    : undefined;
+}
+
+/**
  * Checks the lockfile of the job's commit. It changes nothing.
  *
  * @throws {UnansweredError} when a later attempt may give an answer.
@@ -100,16 +119,18 @@ export async function checkLockfile(
   client: RepositoryClient,
   { headSha, pullNumber }: Job,
   config: Config | ConfigError,
-): Promise<CheckResult> {
+): Promise<Checked> {
   const changed = pullNumber === undefined ? undefined : await changedPaths(client, pullNumber);
   if (changed && !changed.some(affectsLockfile)) {
-    return success(
-      'Nothing to check',
-      'This pull request changes no workflow, action or lockfile.',
-    );
+    return {
+      result: success(
+        'Nothing to check',
+        'This pull request changes no workflow, action or lockfile.',
+      ),
+    };
   }
   if (config instanceof ConfigError) {
-    return failure('The config has a mistake', config.message);
+    return { result: failure('The config has a mistake', config.message) };
   }
 
   const files = new CommitFiles(client, headSha);
@@ -118,23 +139,25 @@ export async function checkLockfile(
   );
   if (!paths.includes(LOCKFILE_PATH)) {
     if (!paths.some(isWorkflow)) {
-      return success('Nothing to check', 'This repository has no workflows.');
+      return { result: success('Nothing to check', 'This repository has no workflows.') };
     }
     // A pull request that deletes the lockfile must not pass as one without it.
     const isInUse =
       changed?.includes(LOCKFILE_PATH) ||
       (await new CommitFiles(client, 'HEAD').read(LOCKFILE_PATH)) !== undefined;
     if (!isInUse) {
-      return neutral(
-        'There is no lockfile yet',
-        'Run `gh actions-lock` and commit the lockfile it creates. From then on, this check keeps an eye on it.',
-      );
+      return {
+        result: neutral(
+          'There is no lockfile yet',
+          'Run `gh actions-lock` and commit the lockfile it creates. From then on, this check keeps an eye on it.',
+        ),
+      };
     }
   }
 
   const result = await runLock(client, files, config);
   if ('conclusion' in result) {
-    return result;
+    return { result };
   }
   // An open question also leaves other errors behind that an answer would settle.
   const open = result.findings.filter(({ retryable }) => retryable);
@@ -148,5 +171,9 @@ export async function checkLockfile(
   const texts = await Promise.all(
     [...shown].map(async (path) => [path, await files.read(path)] as const),
   );
-  return reportOf(result, new Map(texts));
+  const lockfile = await lockfileFix(result, files);
+  return {
+    result: reportOf(result, new Map(texts)),
+    ...(lockfile !== undefined && { lockfile }),
+  };
 }
