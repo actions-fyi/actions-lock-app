@@ -2,12 +2,13 @@ import type { GitHubClient } from '@actions-fyi/actions-lock';
 import { createAppAuth } from '@octokit/auth-app';
 import { Octokit } from '@octokit/core';
 import type { Job } from './job.ts';
+import type { Secrets } from './secrets.ts';
 import { APP_NAME, REQUEST_LIMIT } from './settings.ts';
 
 /** Reading is all a job needs until the app commits fixes. */
 const PERMISSIONS = { checks: 'write', contents: 'read', pull_requests: 'read' } as const;
 
-type Credentials = Pick<Env, 'GITHUB_APP_ID' | 'GITHUB_PRIVATE_KEY'>;
+type Credentials = Pick<Secrets, 'GITHUB_APP_ID' | 'GITHUB_PRIVATE_KEY'>;
 
 /** GitHub as one job sees it: one repository, and a limited number of requests. */
 export class RepositoryClient {

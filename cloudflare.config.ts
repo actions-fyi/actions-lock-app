@@ -20,10 +20,10 @@ export default defineConfig({
     },
     env: {
       JOBS: bindings.queue<Job>({ name: JOB_QUEUE }),
+      // Only here so that the deployment creates the queue. The app sends nothing to it itself.
+      FAILED_JOBS: bindings.queue<Job>({ name: FAILED_JOB_QUEUE }),
       FAILED_JOB_QUEUE: bindings.text(FAILED_JOB_QUEUE),
-      GITHUB_APP_ID: bindings.secret(),
-      GITHUB_PRIVATE_KEY: bindings.secret(),
-      GITHUB_WEBHOOK_SECRET: bindings.secret(),
+      // The secrets are in src/secrets.ts: declared here, they would block the first deployment.
     },
     triggers: [
       // One job at a time, so that each has the limits of an invocation to itself.

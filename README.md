@@ -46,7 +46,13 @@ pnpm format
 pnpm build
 ```
 
-`pnpm dev` starts the Worker locally and needs these secrets in `.dev.vars`:
+`pnpm dev` starts the Worker locally, with the secrets below in `.dev.vars`.
+
+## Deployment
+
+Cloudflare builds and deploys every push to `main` with `pnpm exec cf deploy --force`. The first deployment creates the Worker and its queues. `--force` lets the configuration in this repository win over changes made in Cloudflare's dashboard. The build's API token needs the permission to edit Queues.
+
+The Worker answers webhooks with the status 503 until it has these secrets, which are set in its settings on Cloudflare and stay there across deployments:
 
 | Secret                  | Value                                                                        |
 | ----------------------- | ---------------------------------------------------------------------------- |

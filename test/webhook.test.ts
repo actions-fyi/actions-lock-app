@@ -3,8 +3,9 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it, vi } from 'vitest';
 import worker from '../src/index.ts';
 import type { Job } from '../src/job.ts';
+import type { Secrets } from '../src/secrets.ts';
+import { secrets } from './fake-github.ts';
 
-const SECRET = 'webhook secret';
 const SHA = 'b'.repeat(40);
 const common = {
   installation: { id: 7 },
@@ -20,12 +21,14 @@ interface Delivery {
   readonly event: string;
   readonly payload: unknown;
   readonly signature?: string;
+  readonly missing?: readonly (keyof Secrets)[];
 }
 
 async function deliver({
   event,
   payload,
   signature,
+  missing = [],
 }: Delivery): Promise<{ readonly status: number; readonly jobs: readonly Job[] }> {
   const body = JSON.stringify(payload);
   const send = vi.spyOn(env.JOBS, 'send').mockResolvedValue({} as QueueSendResponse);
@@ -34,14 +37,15 @@ async function deliver({
     method: 'POST',
     headers: {
       'x-github-event': event,
-      'x-hub-signature-256': signature ?? (await sign(SECRET, body)),
+      'x-hub-signature-256': signature ?? (await sign(secrets.GITHUB_WEBHOOK_SECRET, body)),
     },
     body,
   });
   const response = await worker.fetch(request, {
     ...env,
     JOBS: env.JOBS,
-    GITHUB_WEBHOOK_SECRET: SECRET,
+    ...secrets,
+    ...Object.fromEntries(missing.map((name) => [name, undefined])),
   });
   return { status: response.status, jobs: send.mock.calls.map(([sent]) => sent) };
 }
@@ -99,4 +103,12 @@ describe('a webhook', () => {
     const delivery = { ...pullRequest('opened'), signature };
     expect(await deliver(delivery)).toEqual({ status: 401, jobs: [] });
   });
+
+  it.each(['GITHUB_APP_ID', 'GITHUB_PRIVATE_KEY', 'GITHUB_WEBHOOK_SECRET'] as const)(
+    'is refused while %s is missing',
+    async (name) => {
+      const delivery = { ...pullRequest('opened'), missing: [name] };
+      expect(await deliver(delivery)).toEqual({ status: 503, jobs: [] });
+    },
+  );
 });

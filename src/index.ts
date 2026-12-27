@@ -1,12 +1,15 @@
 import { subjectOf, type Job } from './job.ts';
 import { giveUp, runJob } from './run-job.ts';
+import { hasSecrets, type Secrets } from './secrets.ts';
 import { RETRY_DELAYS } from './settings.ts';
 import { receiveWebhook } from './webhook.ts';
+
+type AppEnv = Env & Partial<Secrets>;
 
 const WEBHOOK_PATH = '/webhook';
 
 /** Logs name the job and how it went, never what a repository contains. */
-async function handle(message: Message<Job>, hasFailed: boolean, env: Env): Promise<void> {
+async function handle(message: Message<Job>, hasFailed: boolean, env: AppEnv): Promise<void> {
   const job = message.body;
   const start = Date.now();
   const about = {
@@ -17,6 +20,9 @@ async function handle(message: Message<Job>, hasFailed: boolean, env: Env): Prom
     attempt: message.attempts,
   };
   try {
+    if (!hasSecrets(env)) {
+      throw new Error('The secrets are not set');
+    }
     const outcome = await (hasFailed ? giveUp(job, env) : runJob(job, env));
     console.log({ ...about, ...outcome, milliseconds: Date.now() - start });
     message.ack();
@@ -42,4 +48,4 @@ export default {
     const hasFailed = batch.queue === env.FAILED_JOB_QUEUE;
     await Promise.all(batch.messages.map((message) => handle(message, hasFailed, env)));
   },
-} satisfies ExportedHandler<Env, Job>;
+} satisfies ExportedHandler<AppEnv, Job>;

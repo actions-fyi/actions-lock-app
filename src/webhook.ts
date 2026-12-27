@@ -1,6 +1,7 @@
 import { verify } from '@octokit/webhooks-methods';
 import { parseSubject, type Job } from './job.ts';
 import { affectsLockfile } from './paths.ts';
+import { hasSecrets, type Secrets } from './secrets.ts';
 
 /** The parts of GitHub's webhook payloads that the app reads. */
 interface Payload {
@@ -112,8 +113,11 @@ export function jobOf(event: string | null, payload: Payload): Job | undefined {
  */
 export async function receiveWebhook(
   request: Request,
-  env: Pick<Env, 'JOBS' | 'GITHUB_WEBHOOK_SECRET'>,
+  env: Pick<Env, 'JOBS'> & Partial<Secrets>,
 ): Promise<Response> {
+  if (!hasSecrets(env)) {
+    return new Response('The secrets are not set yet', { status: 503 });
+  }
   if (Number(request.headers.get('content-length')) > MAX_BODY_BYTES) {
     return new Response('Payload too large', { status: 413 });
   }
