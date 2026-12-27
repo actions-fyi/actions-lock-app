@@ -12,6 +12,8 @@ workflows:
     '.github/workflows/coverage.yml': []
     '.github/workflows/flowpact.yml': []
     '.github/workflows/label-sync.yml': []
+    '.github/workflows/lockfile-test.yml':
+        - 'actions/checkout@v6.0.1'
     '.github/workflows/oxfmt.yml': []
     '.github/workflows/pr-metadata.yml': []
     '.github/workflows/renovate.yml': []
@@ -20,3 +22,9 @@ workflows:
     '.github/workflows/vulncheck.yml': []
     '.github/workflows/workflow-sync.yml': []
     '.github/workflows/zizmor.yml': []
+dependencies:
+    'actions/checkout@v6.0.1':
+        ref: 'v6.0.1'
+        commit: 'sha1-8e8c483db84b4bee98b60c0593521ed34d9990e8'
+        owner_id: 44036562
+        repo_id: 197814629
