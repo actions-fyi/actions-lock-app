@@ -38,6 +38,18 @@ remotes:
         issues: write
         id-token: write
         actions: read
+  actions-fyi/shared-workflows/.github/workflows/_cloudflare.yml@v16.1.0:
+    sha: 8cf32c7586e1a3bbc30a232d11f2cd7e4286bb9e
+    kind: workflow
+    inputs:
+      working-directory:
+        type: string
+        default: .
+    jobPermissions:
+      config:
+        contents: read
+      dry-run:
+        contents: read
   actions-fyi/shared-workflows/.github/workflows/_codeql.yml@v15.0.0:
     sha: 771834b1f7473e27cf92a2e7d77ab4fea954cacd
     kind: workflow
