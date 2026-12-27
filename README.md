@@ -6,7 +6,7 @@ A GitHub App that keeps [GitHub Actions lockfiles](https://docs.github.com/actio
 
 ## What it checks
 
-The check **Actions lockfile** appears on every pull request, in merge queues, and on pushes to the default branch that change a workflow, an action or the lockfile.
+The check **Actions Lockfile** appears on every pull request, in merge queues, and on pushes to the default branch that change a workflow, an action or the lockfile.
 
 | Result  | Meaning                                                                                                                                                                                                               |
 | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
