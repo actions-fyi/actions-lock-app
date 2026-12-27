@@ -10,7 +10,7 @@ const MAX_RETRIES = 3;
 
 export default defineConfig({
   worker: {
-    name: 'actions-lock',
+    name: 'actions-lock-app',
     entrypoint,
     compatibilityDate: '2026-12-17',
     // The only address: with a domain, the Worker gets none on workers.dev.
