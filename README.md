@@ -6,7 +6,7 @@ A GitHub App that keeps [GitHub Actions lockfiles](https://docs.github.com/actio
 
 ## What it checks
 
-The check **Actions lockfile** appears on every pull request, and on pushes to the default branch that change a workflow, an action or the lockfile.
+The check **Actions lockfile** appears on every pull request, in merge queues, and on pushes to the default branch that change a workflow, an action or the lockfile.
 
 | Result  | Meaning                                                                                                                                                                                                               |
 | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -14,7 +14,7 @@ The check **Actions lockfile** appears on every pull request, and on pushes to t
 | Failure | The lockfile needs an update that the app can't commit, and the check shows the diff. Or a person has to look, for example because a tag moved.                                                                       |
 | Neutral | The app just committed the corrected lockfile, and the new commit has its own check. Or the repository has workflows but no lockfile yet, which is provisional until it's decided what installing the app does there. |
 
-On a pull request, the check only covers the workflows that the pull request affects: those it changes, those whose lockfile entries it changes, and those that use an action it changes. Problems in other workflows are listed, but don't fail the check. The check of the default branch covers everything.
+On a pull request, the check only covers the workflows that the pull request affects: those it changes, those whose lockfile entries it changes, and those that use an action it changes. Problems in other workflows are listed, but don't fail the check. The check of the default branch covers everything. In a merge queue, the check works like on a pull request, but never commits.
 
 If GitHub doesn't answer, the app tries again up to three times over about 36 minutes. After that the check fails and asks for a re-run.
 
@@ -85,3 +85,5 @@ The GitHub App needs these settings:
 - **Webhook URL:** `https://lock.actions.fyi/webhook`
 - **Repository permissions:** Checks (read and write), Contents (read), Pull requests (read), Single file (read and write) with the path `.github/workflows/actions.lock`, Workflows (read and write)
 - **Events:** Pull request, Push, Check run
+
+Merge queues need no further event or permission. Their temporary branches arrive as pushes.
