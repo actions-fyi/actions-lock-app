@@ -7,7 +7,10 @@ export interface FixCommit {
   readonly html_url?: string;
 }
 
-/** Why there is no commit. It goes to the logs, so it holds nothing from the repository. */
+/**
+ * Why there is no commit, as the end of a sentence. It goes to the logs too, so
+ * it holds nothing from the repository.
+ */
 type Refusal = string;
 
 const HEADLINE = 'ci: update the actions lockfile';
@@ -37,7 +40,7 @@ function refusalOf(error: unknown): Refusal | undefined {
     return undefined;
   }
   const needed = neededPermissions(error);
-  return `${status}: ${message}${needed ? ` (needs ${needed})` : ''}`;
+  return `GitHub refused it with ${status}: ${message}${needed ? ` (needs ${needed})` : ''}`;
 }
 
 /** The branch the fix belongs on. A refusal when the app must not commit to it. */
@@ -57,13 +60,13 @@ async function targetBranch(
     return 'the pull request is closed';
   }
   if (head.repo?.id !== id) {
-    return 'the pull request comes from a fork';
+    return 'the pull request comes from a fork, which the app can’t write to';
   }
   if (head.ref === head.repo.default_branch) {
     return 'the pull request comes from the default branch';
   }
   if (head.sha !== headSha) {
-    return 'the branch moved';
+    return 'the branch has a newer commit, which gets its own check';
   }
   // Another tool, or the app itself, just wrote the lockfile. Two tools that
   // disagree would otherwise overwrite each other's commits forever.
@@ -72,7 +75,7 @@ async function targetBranch(
     ref: headSha,
   });
   return commit.files?.length === 1 && commit.files[0]?.filename === LOCKFILE_PATH
-    ? 'the last commit only wrote the lockfile'
+    ? 'the last commit already updated the lockfile, and doing it again could go on forever'
     : { branch: head.ref };
 }
 
@@ -90,11 +93,11 @@ export async function commitLockfile(
   lockfile: string,
 ): Promise<FixCommit | Refusal> {
   try {
-    const writer = await client.connectWriter();
     const target = await targetBranch(client, job);
     if (typeof target === 'string') {
       return target;
     }
+    const writer = await client.connectWriter();
     const { data: current } = await client.octokit.request(
       'GET /repos/{owner}/{repo}/contents/{path}',
       { ...client.repository, path: LOCKFILE_PATH, ref: job.headSha },

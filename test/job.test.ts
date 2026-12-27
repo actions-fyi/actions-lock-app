@@ -197,24 +197,39 @@ describe('a fix', () => {
   });
 
   it.each([
-    ['the app lacks the permission', { canWrite: false }],
-    ['GitHub refuses the commit', { writeStatus: 403 }],
-    ['the lockfile changed on the branch', { writeStatus: 409 }],
-    ['the config only asks for reports', { main: { [LOCKFILE]: LOCK, [CONFIG]: 'mode: report' } }],
-    ['the pull request is closed', { pull: { state: 'closed' } }],
-    ['it comes from a fork', { pullHead: { repo: { id: 43, default_branch: 'main' } } }],
-    ['the fork is gone', { pullHead: { repo: null } }],
-    ['it comes from the default branch', { pullHead: { ref: 'main' } }],
-    ['the branch moved', { pullHead: { sha: 'c'.repeat(40) } }],
-    ['the last commit only wrote the lockfile', { lastCommit: [LOCKFILE] }],
-    ['the pull request deletes the lockfile', { head: { [WORKFLOW]: RUN_ONLY } }],
-  ])('is only shown when %s', async (_, options) => {
+    ['the app lacks the permission', { canWrite: false }, 'not granted'],
+    ['GitHub refuses the commit', { writeStatus: 403 }, 'refused it with 403'],
+    ['the lockfile changed on the branch', { writeStatus: 409 }, 'refused it with 409'],
+    [
+      'the config only asks for reports',
+      { main: { [LOCKFILE]: LOCK, [CONFIG]: 'mode: report' } },
+      undefined,
+    ],
+    ['the pull request is closed', { pull: { state: 'closed' } }, 'is closed'],
+    [
+      'it comes from a fork',
+      { pullHead: { repo: { id: 43, default_branch: 'main' } } },
+      'from a fork',
+    ],
+    ['the fork is gone', { pullHead: { repo: null } }, 'from a fork'],
+    ['it comes from the default branch', { pullHead: { ref: 'main' } }, 'default branch'],
+    ['the branch moved', { pullHead: { sha: 'c'.repeat(40) } }, 'newer commit'],
+    ['the last commit only wrote the lockfile', { lastCommit: [LOCKFILE] }, 'already updated'],
+    ['the pull request deletes the lockfile', { head: { [WORKFLOW]: RUN_ONLY } }, 'is missing'],
+  ])('is only shown when %s', async (_, options, reason) => {
     const github = new FakeGitHub({ ...outdated, ...options });
     expect(await run(github)).toBe('done');
     expect(github.commits).toEqual([]);
     expect(github.checkRuns).toMatchObject([
       { conclusion: 'failure', output: { title: 'The lockfile needs an update' } },
     ]);
+    const summary = github.checkRuns[0]?.output?.summary;
+    if (reason === undefined) {
+      expect(summary).not.toContain('didn’t commit');
+    } else {
+      expect(summary).toMatch(/^The app didn’t commit this itself, because /);
+      expect(summary).toContain(reason);
+    }
   });
 
   it('logs which permission GitHub misses', async () => {
@@ -237,6 +252,7 @@ describe('a fix', () => {
     expect(await run(github)).toBe('done');
     expect(github.commits).toEqual([]);
     expect(github.checkRuns[0]?.output?.summary).toContain('ci&#46;yml');
+    expect(github.checkRuns[0]?.output?.summary).toContain('has to change too');
   });
 
   it('is never committed for a push', async () => {

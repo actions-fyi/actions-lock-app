@@ -23,6 +23,8 @@ export class UnansweredError extends Error {
 export interface Checked {
   readonly result: CheckResult;
   readonly lockfile?: string;
+  /** Why the app must leave the fix to people, as the end of a sentence. */
+  readonly obstacle?: string;
 }
 
 const PAGE_SIZE = 100;
@@ -126,8 +128,8 @@ async function changeOf(client: RepositoryClient, job: Job): Promise<Change | un
 /** What the library found, limited to what a pull request is responsible for. */
 interface Update extends LockResult {
   readonly known: readonly Finding[];
-  /** Whether the app may commit the new lockfile. */
-  readonly isCommittable: boolean;
+  /** Why the app must not commit the changes, if there are any. */
+  readonly obstacle?: string;
 }
 
 async function lockAll(
@@ -136,7 +138,34 @@ async function lockAll(
   config: Config,
 ): Promise<Update> {
   const result = await lock(files, client.library, config.lock);
-  return { ...result, known: [], isCommittable: false };
+  return { ...result, known: [] };
+}
+
+interface Correction {
+  readonly isOwnUpdate: boolean;
+  /** How many files have to change besides the lockfile. */
+  readonly others: number;
+  readonly start: string | undefined;
+  readonly before: string | undefined;
+  readonly after: string | undefined;
+}
+
+/** Why the app must not commit a new lockfile. Undefined when it may. */
+function findObstacle(correction: Correction): string | undefined {
+  const { isOwnUpdate, others, start, before, after } = correction;
+  if (others) {
+    return 'a workflow or action has to change too, and the app only writes the lockfile';
+  }
+  if (before === undefined) {
+    return 'the lockfile is missing, which may be on purpose';
+  }
+  if (after === undefined) {
+    return 'the lockfile has to be deleted';
+  }
+  if (!isOwnUpdate) {
+    return 'a workflow already had a problem before this pull request';
+  }
+  return keepsPins(start, after) ? undefined : 'it would change an existing pin';
 }
 
 /** Updates the lockfile only for what a change needs. */
@@ -160,19 +189,13 @@ async function lockChanges(
   const after = changes.has(LOCKFILE_PATH) ? changes.get(LOCKFILE_PATH) : start;
   const others = [...changes].filter(([path]) => path !== LOCKFILE_PATH);
   const isNew = valid && after !== before;
+  const obstacle = findObstacle({ isOwnUpdate, others: others.length, start, before, after });
   return {
     valid,
     findings: [...findings, ...notes],
     changes: new Map(isNew ? [...others, [LOCKFILE_PATH, after]] : others),
     known,
-    isCommittable:
-      isNew &&
-      isOwnUpdate &&
-      !others.length &&
-      // A missing lockfile may have been deleted on purpose.
-      before !== undefined &&
-      after !== undefined &&
-      keepsPins(start, after),
+    ...(obstacle !== undefined && { obstacle }),
   };
 }
 
@@ -271,12 +294,13 @@ export async function checkLockfile(
     [...shown].map(async (path) => [path, await files.read(path)] as const),
   );
   // The branch of a merge queue takes no commits.
-  const lockfile =
-    result.isCommittable && pullNumber !== undefined
-      ? result.changes.get(LOCKFILE_PATH)
-      : undefined;
-  return {
-    result: reportOf(result, new Map(texts), result.known),
-    ...(lockfile !== undefined && { lockfile }),
-  };
+  const { changes, obstacle, known } = result;
+  const report = reportOf(result, new Map(texts), known);
+  if (!changes.size || pullNumber === undefined) {
+    return { result: report };
+  }
+  const lockfile = changes.get(LOCKFILE_PATH);
+  return obstacle === undefined && lockfile !== undefined
+    ? { result: report, lockfile }
+    : { result: report, ...(obstacle !== undefined && { obstacle }) };
 }
