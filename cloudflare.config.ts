@@ -13,6 +13,8 @@ export default defineConfig({
     name: 'actions-lock',
     entrypoint,
     compatibilityDate: '2026-12-17',
+    // The only address: with a domain, the Worker gets none on workers.dev.
+    domains: ['lock.actions.fyi'],
     observability: {
       enabled: true,
       logs: { enabled: true },

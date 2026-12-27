@@ -50,7 +50,7 @@ pnpm build
 
 ## Deployment
 
-Cloudflare builds and deploys every push to `main` with `pnpm exec cf deploy --force`. The first deployment creates the Worker and its queues. `--force` lets the configuration in this repository win over changes made in Cloudflare's dashboard. The build's API token needs the permission to edit Queues.
+Cloudflare builds every push to `main` with `npx cf build` and deploys it with `npx cf deploy --prebuilt --force`. The first deployment creates the Worker, its queues and its address `lock.actions.fyi`. `--force` lets the configuration in this repository win over changes made in Cloudflare's dashboard. The build's API token needs the permissions to edit Queues and, for the zone `actions.fyi`, Workers Routes.
 
 The Worker answers webhooks with the status 503 until it has these secrets, which are set in its settings on Cloudflare and stay there across deployments:
 
@@ -62,6 +62,6 @@ The Worker answers webhooks with the status 503 until it has these secrets, whic
 
 The GitHub App needs these settings:
 
-- **Webhook URL:** the Worker's address with the path `/webhook`
+- **Webhook URL:** `https://lock.actions.fyi/webhook`
 - **Repository permissions:** Checks (read and write), Contents (read), Pull requests (read)
 - **Events:** Pull request, Push, Check run
