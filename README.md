@@ -1,6 +1,6 @@
 # actions-lock-app
 
-A GitHub App that keeps [GitHub Actions Lockfiles](https://docs.github.com/actions/concepts/security/workflow-dependency-lockfiles) (`.github/workflows/actions.lock`) correct. It checks every pull request, without a workflow in the repository.
+A GitHub App that keeps [GitHub Actions lockfiles](https://docs.github.com/actions/concepts/security/workflow-dependency-lockfiles) (`.github/workflows/actions.lock`) correct. It checks every pull request, without a workflow in the repository.
 
 **In development:** the app isn't available to install yet.
 
