@@ -16,6 +16,14 @@ function toBase64(text: string): string {
   return Buffer.from(text, 'utf8').toString('base64');
 }
 
+/** The permissions that would allow the refused request, as GitHub names them. */
+function neededPermissions(error: object): string | undefined {
+  const { response } = error as {
+    readonly response?: { readonly headers?: Readonly<Record<string, string | undefined>> };
+  };
+  return response?.headers?.['x-accepted-github-permissions'];
+}
+
 /**
  * GitHub's answer when it doesn't allow a request. Undefined for errors that a
  * later attempt may not see again.
@@ -25,9 +33,11 @@ function refusalOf(error: unknown): Refusal | undefined {
     return undefined;
   }
   const { status, message } = error;
-  return typeof status === 'number' && status >= 400 && status < 500
-    ? `${status}: ${message}`
-    : undefined;
+  if (typeof status !== 'number' || status < 400 || status >= 500) {
+    return undefined;
+  }
+  const needed = neededPermissions(error);
+  return `${status}: ${message}${needed ? ` (needs ${needed})` : ''}`;
 }
 
 /** The branch the fix belongs on. A refusal when the app must not commit to it. */
@@ -68,7 +78,7 @@ async function targetBranch(
 
 /**
  * Commits a corrected lockfile to the branch of the job's pull request. It can
- * write no other file: neither this code nor its token names one.
+ * write no other file, because its path is fixed here.
  *
  * GitHub takes the commit only while the lockfile on the branch is the one that
  * was checked. If something else was pushed in the meantime, that push gets its

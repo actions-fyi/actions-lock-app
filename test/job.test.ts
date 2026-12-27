@@ -1,6 +1,6 @@
 import { createExecutionContext, createMessageBatch, getQueueResult } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import worker from '../src/index.ts';
 import type { Job } from '../src/job.ts';
 import { secrets, FakeGitHub, pullRequestJob, type FakeCheckRun } from './fake-github.ts';
@@ -192,7 +192,7 @@ describe('a fix', () => {
     ]);
     expect(github.tokenRequests[1]).toEqual({
       repository_ids: [42],
-      permissions: { single_file: 'write' },
+      permissions: { single_file: 'write', workflows: 'write' },
     });
   });
 
@@ -215,6 +215,15 @@ describe('a fix', () => {
     expect(github.checkRuns).toMatchObject([
       { conclusion: 'failure', output: { title: 'The lockfile needs an update' } },
     ]);
+  });
+
+  it('logs which permission GitHub misses', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await run(new FakeGitHub({ ...outdated, writeStatus: 403 }));
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({ fix: expect.stringContaining('(needs contents=write)') }),
+    );
+    log.mockRestore();
   });
 
   it('is only shown when a workflow has to change too', async () => {

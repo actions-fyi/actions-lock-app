@@ -124,8 +124,23 @@ export function failure(title: string, reason: string): CheckResult {
   };
 }
 
-/** Turns what the library found into the result people see. */
-export function reportOf({ valid, findings, changes }: LockResult, texts: Texts): CheckResult {
+/**
+ * Turns what the library found into the result people see.
+ *
+ * @param known Problems that the checked pull request didn't cause.
+ */
+export function reportOf(
+  { valid, findings, changes }: LockResult,
+  texts: Texts,
+  known: readonly Finding[] = [],
+): CheckResult {
+  const older = known.length
+    ? [
+        '',
+        'These problems are older than this pull request and don’t fail it:\n',
+        ...known.map(describe),
+      ]
+    : [];
   const shown = SEVERITIES.flatMap((severity) =>
     findings.filter((finding) => finding.severity === severity),
   );
@@ -136,7 +151,11 @@ export function reportOf({ valid, findings, changes }: LockResult, texts: Texts)
     return {
       conclusion: 'failure',
       title: `${plural(errors.length, 'problem')} to look at`,
-      summary: joinLines(['The lockfile can’t be updated until these are solved.\n', ...details]),
+      summary: joinLines([
+        'The lockfile can’t be updated until these are solved.\n',
+        ...details,
+        ...older,
+      ]),
       annotations,
     };
   }
@@ -144,12 +163,13 @@ export function reportOf({ valid, findings, changes }: LockResult, texts: Texts)
     const warnings = findings.filter(({ severity }) => severity === 'warning');
     return {
       conclusion: 'success',
-      title: warnings.length
-        ? `The lockfile is correct, with ${plural(warnings.length, 'warning')}`
-        : 'The lockfile is correct',
+      title: `${known.length ? 'No new problems, but older ones' : 'The lockfile is correct'}${
+        warnings.length ? `, with ${plural(warnings.length, 'warning')}` : ''
+      }`,
       summary: joinLines([
-        'Every action is locked to a commit that GitHub confirms.\n',
+        'Every action checked here is locked to a commit that GitHub confirms.\n',
         ...details,
+        ...older,
       ]),
       annotations,
     };
@@ -160,7 +180,13 @@ export function reportOf({ valid, findings, changes }: LockResult, texts: Texts)
   return {
     conclusion: 'failure',
     title: 'The lockfile needs an update',
-    summary: joinLines([`${HOW_TO_FIX}${advice}. These files change:\n`, ...files, '', ...details]),
+    summary: joinLines([
+      `${HOW_TO_FIX}${advice}. These files change:\n`,
+      ...files,
+      '',
+      ...details,
+      ...older,
+    ]),
     ...(patch !== undefined && { text: codeBlock('diff', patch) }),
     annotations,
   };
