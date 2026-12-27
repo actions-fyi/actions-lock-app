@@ -7,6 +7,7 @@ workflows:
     '.github/workflows/actions-lock-push.yml': []
     '.github/workflows/auto-label.yml': []
     '.github/workflows/claude.yml': []
+    '.github/workflows/cloudflare.yml': []
     '.github/workflows/codeql.yml': []
     '.github/workflows/coverage.yml': []
     '.github/workflows/flowpact.yml': []
