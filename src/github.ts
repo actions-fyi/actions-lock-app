@@ -1,3 +1,4 @@
+import { createPrivateKey } from 'node:crypto';
 import type { GitHubClient } from '@actions-fyi/actions-lock';
 import { createAppAuth } from '@octokit/auth-app';
 import { Octokit } from '@octokit/core';
@@ -39,7 +40,10 @@ export class RepositoryClient {
   static async connect(job: Job, credentials: Credentials): Promise<RepositoryClient> {
     const auth = createAppAuth({
       appId: credentials.GITHUB_APP_ID,
-      privateKey: credentials.GITHUB_PRIVATE_KEY,
+      // GitHub's download is in PKCS#1, but Octokit's authentication only takes PKCS#8.
+      privateKey: createPrivateKey(credentials.GITHUB_PRIVATE_KEY)
+        .export({ type: 'pkcs8', format: 'pem' })
+        .toString(),
     });
     const { token } = await auth({
       type: 'installation',

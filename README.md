@@ -54,11 +54,11 @@ Cloudflare builds every push to `main` with `npx cf build` and deploys it with `
 
 The Worker answers webhooks with the status 503 until it has these secrets, which are set in its settings on Cloudflare and stay there across deployments:
 
-| Secret                  | Value                                                                        |
-| ----------------------- | ---------------------------------------------------------------------------- |
-| `GITHUB_APP_ID`         | The numeric ID of the GitHub App.                                            |
-| `GITHUB_PRIVATE_KEY`    | Its private key, converted with `openssl pkcs8 -topk8 -nocrypt -in key.pem`. |
-| `GITHUB_WEBHOOK_SECRET` | The secret that the app's webhook is set up with.                            |
+| Secret                  | Value                                                            |
+| ----------------------- | ---------------------------------------------------------------- |
+| `GITHUB_APP_ID`         | The numeric ID of the GitHub App.                                |
+| `GITHUB_PRIVATE_KEY`    | Its private key, the whole content of the file GitHub downloads. |
+| `GITHUB_WEBHOOK_SECRET` | The secret that the app's webhook is set up with.                |
 
 The GitHub App needs these settings:
 
