@@ -77,6 +77,16 @@ describe('a webhook', () => {
     ['a push that changes an action', push('tools/build/action.yaml'), job],
     ['a forced push, which hides changes', push('README.md', { forced: true }), job],
     ['a re-run for a pull request', checkRun('rerequested', 'pull/5'), { ...job, pullNumber: 5 }],
+    [
+      'a commit in a merge queue, whatever it changes',
+      push('README.md', { ref: 'refs/heads/gh-readonly-queue/release/v1/pr-5-0a1b' }),
+      { ...job, queuedFor: 'release/v1' },
+    ],
+    [
+      'a re-run for a merge queue',
+      checkRun('rerequested', 'queue/release/v1'),
+      { ...job, queuedFor: 'release/v1' },
+    ],
     ['a re-run for a push', checkRun('rerequested', 'push'), job],
   ])('queues a job for %s', async (_, delivery, expected) => {
     expect(await deliver(delivery)).toEqual({ status: 202, jobs: [expected] });
@@ -88,6 +98,10 @@ describe('a webhook', () => {
     ['a push that changes other files', push('README.md')],
     ['a push to another branch', push(WORKFLOW, { ref: 'refs/heads/topic' })],
     ['a deleted branch', push(WORKFLOW, { deleted: true })],
+    [
+      'a deleted branch of a merge queue',
+      push(WORKFLOW, { ref: 'refs/heads/gh-readonly-queue/main/pr-5-0a1b', deleted: true }),
+    ],
     ['a completed check', checkRun('completed', 'pull/5')],
     ['a check with an unknown subject', checkRun('rerequested', 'pull/x')],
     ['an event it does not handle', { event: 'ping', payload: { zen: 'Keep it simple.' } }],

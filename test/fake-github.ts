@@ -164,11 +164,13 @@ export class FakeGitHub {
           ...this.#options.pull,
         }),
       ),
-      http.get(`${repository}/compare/:basehead`, ({ params }) =>
-        params['basehead'] === `${'e'.repeat(40)}...${HEAD_SHA}`
-          ? HttpResponse.json({ merge_base_commit: { sha: BASE_SHA } })
-          : HttpResponse.json({ message: 'Not Found' }, { status: 404 }),
-      ),
+      http.get(`${repository}/compare/:basehead`, ({ params }) => {
+        const [base = '', head] = String(params['basehead']).split('...');
+        const files = (this.#options.changed ?? []).slice(0, 300).map((filename) => ({ filename }));
+        return ['main', 'e'.repeat(40)].includes(base) && head === HEAD_SHA
+          ? HttpResponse.json({ merge_base_commit: { sha: BASE_SHA }, files })
+          : HttpResponse.json({ message: 'Not Found' }, { status: 404 });
+      }),
       http.get(`${repository}/commits/${HEAD_SHA}`, () =>
         HttpResponse.json({
           sha: HEAD_SHA,

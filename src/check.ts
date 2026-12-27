@@ -28,6 +28,8 @@ export interface Checked {
 const PAGE_SIZE = 100;
 /** GitHub lists no more than 3,000 files of a pull request. */
 const MAX_PAGES = 30;
+/** GitHub lists no more files than this in a comparison. */
+const MAX_COMPARED_FILES = 300;
 
 /** Reads the config of the default branch, so that a pull request can't relax it. */
 export async function readConfig(client: RepositoryClient): Promise<Config | ConfigError> {
@@ -44,6 +46,15 @@ export async function readConfig(client: RepositoryClient): Promise<Config | Con
   }
 }
 
+/** A renamed file counts under both of its names. */
+function pathsOf(file: {
+  readonly filename: string;
+  readonly previous_filename?: string;
+}): readonly string[] {
+  const { filename, previous_filename: previous } = file;
+  return previous === undefined ? [filename] : [filename, previous];
+}
+
 /** The files a pull request changes. Undefined when there are too many to tell. */
 async function changedPaths(
   { octokit, repository }: RepositoryClient,
@@ -57,11 +68,7 @@ async function changedPaths(
       per_page: PAGE_SIZE,
       page,
     });
-    paths.push(
-      ...data.flatMap(({ filename, previous_filename: previous }) =>
-        previous === undefined ? [filename] : [filename, previous],
-      ),
-    );
+    paths.push(...data.flatMap(pathsOf));
     if (data.length < PAGE_SIZE) {
       return paths;
     }
@@ -69,22 +76,51 @@ async function changedPaths(
   return undefined;
 }
 
-/** The files of the commit that the pull request branched off. */
-async function baseFiles(
-  client: RepositoryClient,
-  { headSha, pullNumber }: Job & { readonly pullNumber: number },
-): Promise<CommitFiles> {
-  const { octokit, repository } = client;
-  const { data: pull } = await octokit.request('GET /repos/{owner}/{repo}/pulls/{pull_number}', {
-    ...repository,
-    pull_number: pullNumber,
-  });
+/** What a job is about to add to a branch. */
+interface Change {
+  /** The changed files. Undefined when there are too many to tell. */
+  readonly paths: readonly string[] | undefined;
+  /** Finds the files of the commit that the change started from. */
+  readonly loadBase: () => Promise<CommitFiles>;
+}
+
+async function compare(
+  { octokit, repository }: RepositoryClient,
+  base: string,
+  { headSha }: Job,
+): Promise<{ readonly mergeBase: string; readonly paths: readonly string[] | undefined }> {
   const { data } = await octokit.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
     ...repository,
-    basehead: `${pull.base.sha}...${headSha}`,
+    basehead: `${base}...${headSha}`,
     per_page: 1,
   });
-  return new CommitFiles(client, data.merge_base_commit.sha);
+  const { files = [], merge_base_commit: mergeBase } = data;
+  return {
+    mergeBase: mergeBase.sha,
+    paths: files.length < MAX_COMPARED_FILES ? files.flatMap(pathsOf) : undefined,
+  };
+}
+
+/** The change a job checks. Undefined for a commit that is on its branch already. */
+async function changeOf(client: RepositoryClient, job: Job): Promise<Change | undefined> {
+  const { pullNumber, queuedFor } = job;
+  if (queuedFor !== undefined) {
+    const { mergeBase, paths } = await compare(client, queuedFor, job);
+    return { paths, loadBase: async () => new CommitFiles(client, mergeBase) };
+  }
+  if (pullNumber === undefined) {
+    return undefined;
+  }
+  return {
+    paths: await changedPaths(client, pullNumber),
+    loadBase: async () => {
+      const { data: pull } = await client.octokit.request(
+        'GET /repos/{owner}/{repo}/pulls/{pull_number}',
+        { ...client.repository, pull_number: pullNumber },
+      );
+      return new CommitFiles(client, (await compare(client, pull.base.sha, job)).mergeBase);
+    },
+  };
 }
 
 /** What the library found, limited to what a pull request is responsible for. */
@@ -103,18 +139,17 @@ async function lockAll(
   return { ...result, known: [], isCommittable: false };
 }
 
-/** Updates the lockfile only for what the pull request changes. */
+/** Updates the lockfile only for what a change needs. */
 async function lockChanges(
   client: RepositoryClient,
   files: CommitFiles,
-  job: Job & { readonly pullNumber: number },
-  changed: readonly string[] | undefined,
+  change: Change,
   config: Config,
 ): Promise<Update> {
   const { paths, start, known, notes, isOwnUpdate } = await compareWithBase(
-    await baseFiles(client, job),
+    await change.loadBase(),
     files,
-    changed,
+    change.paths,
     config.lock,
   );
   const { valid, findings, changes }: LockResult = paths.length
@@ -182,13 +217,11 @@ export async function checkLockfile(
   config: Config | ConfigError,
 ): Promise<Checked> {
   const { headSha, pullNumber } = job;
-  const changed = pullNumber === undefined ? undefined : await changedPaths(client, pullNumber);
+  const change = await changeOf(client, job);
+  const changed = change?.paths;
   if (changed && !changed.some(affectsLockfile)) {
     return {
-      result: success(
-        'Nothing to check',
-        'This pull request changes no workflow, action or lockfile.',
-      ),
+      result: success('Nothing to check', 'No workflow, action or lockfile changes here.'),
     };
   }
   if (config instanceof ConfigError) {
@@ -218,9 +251,9 @@ export async function checkLockfile(
   }
 
   const result = await attempt(client, async () =>
-    pullNumber === undefined
-      ? await lockAll(client, files, config)
-      : await lockChanges(client, files, { ...job, pullNumber }, changed, config),
+    change
+      ? await lockChanges(client, files, change, config)
+      : await lockAll(client, files, config),
   );
   if ('conclusion' in result) {
     return { result };
@@ -237,7 +270,11 @@ export async function checkLockfile(
   const texts = await Promise.all(
     [...shown].map(async (path) => [path, await files.read(path)] as const),
   );
-  const lockfile = result.isCommittable ? result.changes.get(LOCKFILE_PATH) : undefined;
+  // The branch of a merge queue takes no commits.
+  const lockfile =
+    result.isCommittable && pullNumber !== undefined
+      ? result.changes.get(LOCKFILE_PATH)
+      : undefined;
   return {
     result: reportOf(result, new Map(texts), result.known),
     ...(lockfile !== undefined && { lockfile }),

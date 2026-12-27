@@ -38,13 +38,18 @@ interface CheckRunPayload extends Payload {
   readonly check_run: { readonly head_sha: string; readonly external_id: string | null };
 }
 
-type Target = Pick<Job, 'headSha' | 'pullNumber'>;
+type Target = Omit<Job, 'installationId' | 'repository'>;
 
 /** GitHub sends no larger payloads. */
 const MAX_BODY_BYTES = 25 * 1024 * 1024;
 /** GitHub lists no more commits than this in a push. */
 const MAX_LISTED_COMMITS = 2048;
 const SIGNATURE = /^sha256=[\da-f]{64}$/;
+/**
+ * The temporary branches of merge queues, with the branch they merge into.
+ * Matches "refs/heads/gh-readonly-queue/main/pr-7-0a1b" → ("main"); rejects "refs/heads/main".
+ */
+const QUEUE_REF = /^refs\/heads\/gh-readonly-queue\/(.+)\/pr-[^/]+$/;
 const PULL_REQUEST_ACTIONS: readonly string[] = ['opened', 'reopened', 'synchronize'];
 
 function pullRequestTarget({
@@ -60,7 +65,15 @@ function pullRequestTarget({
 
 function pushTarget(payload: PushPayload): Target | undefined {
   const { ref, after, deleted, forced, commits, repository } = payload;
-  if (deleted || ref !== `refs/heads/${repository?.default_branch}`) {
+  if (deleted) {
+    return undefined;
+  }
+  // A merge queue waits for the check, whatever the changes are.
+  const queuedFor = QUEUE_REF.exec(ref)?.[1];
+  if (queuedFor !== undefined) {
+    return { headSha: after, queuedFor };
+  }
+  if (ref !== `refs/heads/${repository?.default_branch}`) {
     return undefined;
   }
   const isListComplete = !forced && commits.length < MAX_LISTED_COMMITS;

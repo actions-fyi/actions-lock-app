@@ -64,7 +64,12 @@ interface Outcome {
 }
 
 /** Checks a pull request that turns the files `base` into `head`. */
-async function check(base: Files, head: Files, main: Files = base): Promise<Outcome> {
+async function check(
+  base: Files,
+  head: Files,
+  main: Files = base,
+  job: Job = pullRequestJob,
+): Promise<Outcome> {
   const changed = [...new Set([...Object.keys(base), ...Object.keys(head)])].filter(
     (path) => base[path] !== head[path],
   );
@@ -72,7 +77,7 @@ async function check(base: Files, head: Files, main: Files = base): Promise<Outc
   const handlers: readonly RequestHandler[] = github.handlers;
   network.use(...handlers);
   const batch = createMessageBatch<Job>('actions-lock-jobs', [
-    { id: 'message', timestamp: new Date(), attempts: 1, body: pullRequestJob },
+    { id: 'message', timestamp: new Date(), attempts: 1, body: job },
   ]);
   await worker.queue(batch, { ...env, ...secrets });
   expect((await getQueueResult(batch, createExecutionContext())).explicitAcks).toHaveLength(1);
@@ -153,6 +158,44 @@ describe('the lockfile follows the pull request', () => {
     const local = { ...base, [CI]: workflow('$/tools/build'), [ACTION]: action('octo/tool@v1') };
     const { committed } = await check(local, { ...local, [ACTION]: action('octo/tool@v2.0.0') });
     expect(committed).toBe(lockfile({ [CI]: TOOL_2 }));
+  });
+});
+
+describe('a merge queue', () => {
+  const { pullNumber: _, ...commitJob } = pullRequestJob;
+  const job = { ...commitJob, queuedFor: 'main' };
+  const base = {
+    [CI]: workflow('octo/tool@v1'),
+    [RELEASE]: workflow('octo/other@v1.0.0'),
+    [LOCKFILE]: lockfile({ [CI]: TOOL }),
+  };
+
+  it('passes when the lockfile follows its changes, despite older problems', async () => {
+    const head = {
+      ...base,
+      [CI]: workflow('octo/tool@v2.0.0'),
+      [LOCKFILE]: lockfile({ [CI]: TOOL_2 }),
+    };
+    expect(await check(base, head, base, job)).toMatchObject({
+      conclusion: 'success',
+      title: 'No new problems, but older ones',
+    });
+  });
+
+  it('fails without a commit when the lockfile lacks something', async () => {
+    const head = { ...base, [CI]: workflow('octo/tool@v2.0.0') };
+    expect(await check(base, head, base, job)).toMatchObject({
+      conclusion: 'failure',
+      title: 'The lockfile needs an update',
+      committed: undefined,
+    });
+  });
+
+  it('passes when nothing about the lockfile changes', async () => {
+    expect(await check(base, { ...base, 'README.md': 'Hello' }, base, job)).toMatchObject({
+      conclusion: 'success',
+      title: 'Nothing to check',
+    });
   });
 });
 
