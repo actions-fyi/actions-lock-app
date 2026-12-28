@@ -89,11 +89,15 @@ async function expectCheck(
   });
   const place = `pull request #${pullNumber}, commit ${sha.slice(0, 7)}`;
   const minutes = CHECK_TIMEOUT / 60_000;
+  const others = last ? [] : await repository.listOtherApps(sha);
+  const hint = others.length
+    ? `, but one of ${others.join(', ')}. Is LIVE_TEST_APP the name of the test app?`
+    : '';
   assert(
     run !== undefined,
     last
       ? `The check didn't end within ${minutes} minutes (${place}, status ${last.status})`
-      : `No check appeared within ${minutes} minutes (${place})`,
+      : `No check of ${APP_SLUG} appeared within ${minutes} minutes (${place})${hint}`,
   );
   assert(
     run.conclusion === conclusion && run.output.title === title,
