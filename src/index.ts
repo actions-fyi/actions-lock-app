@@ -1,7 +1,9 @@
+import { delayAfterRateLimit, delayOverLimit } from './delays.ts';
 import { subjectOf, type Job } from './job.ts';
+import { RateLimitError } from './rate-limit.ts';
 import { giveUp, runJob } from './run-job.ts';
 import { hasSecrets, type Secrets } from './secrets.ts';
-import { RETRY_DELAYS } from './settings.ts';
+import { MAX_RATE_LIMITED, RETRY_DELAYS } from './settings.ts';
 import { receiveWebhook } from './webhook.ts';
 
 type AppEnv = Env & Partial<Secrets>;
@@ -11,6 +13,7 @@ const WEBHOOK_PATH = '/webhook';
 /** Logs name the job and how it went, never what a repository contains. */
 async function handle(message: Message<Job>, hasFailed: boolean, env: AppEnv): Promise<void> {
   const job = message.body;
+  const queue = hasFailed ? env.FAILED_JOBS : env.JOBS;
   const start = Date.now();
   const about = {
     installation: job.installationId,
@@ -19,9 +22,24 @@ async function handle(message: Message<Job>, hasFailed: boolean, env: AppEnv): P
     commit: job.headSha,
     attempt: message.attempts,
   };
+  // A delayed copy instead of a retry: being put off is no failed attempt, and
+  // nothing runs in the meantime.
+  const putOff = async (later: Job, delaySeconds: number, outcome: string): Promise<void> => {
+    await queue.send(later, { delaySeconds });
+    message.ack();
+    console.log({ ...about, outcome, delaySeconds });
+  };
   try {
     if (!hasSecrets(env)) {
       throw new Error('The secrets are not set');
+    }
+    if (!hasFailed) {
+      const { success } = await env.INSTALLATION_LIMIT.limit({ key: String(job.installationId) });
+      if (!success) {
+        const postponed = (job.postponed ?? 0) + 1;
+        await putOff({ ...job, postponed }, delayOverLimit(postponed), 'postponed');
+        return;
+      }
     }
     const outcome = await (hasFailed
       ? giveUp(job, env)
@@ -29,9 +47,15 @@ async function handle(message: Message<Job>, hasFailed: boolean, env: AppEnv): P
     console.log({ ...about, ...outcome, milliseconds: Date.now() - start });
     message.ack();
   } catch (error) {
+    const rateLimited = job.rateLimited ?? 0;
+    const pause = error instanceof RateLimitError ? delayAfterRateLimit(error, rateLimited) : 0;
+    if (error instanceof RateLimitError && rateLimited < MAX_RATE_LIMITED) {
+      await putOff({ ...job, rateLimited: rateLimited + 1 }, pause, 'rate-limited');
+      return;
+    }
     const { name, message: reason } = error instanceof Error ? error : new Error(String(error));
     console.error({ ...about, outcome: 'error', error: `${name}: ${reason}` });
-    const delaySeconds = RETRY_DELAYS[message.attempts - 1] ?? 0;
+    const delaySeconds = Math.max(RETRY_DELAYS[message.attempts - 1] ?? 0, pause);
     message.retry({ delaySeconds });
   }
 }

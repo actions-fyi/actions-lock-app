@@ -5,5 +5,8 @@ export const CHECK_NAME = 'Actions Lockfile';
 /** The wait before each new attempt of a job, in seconds. The config sets how many there are. */
 export const RETRY_DELAYS: readonly number[] = [30, 5 * 60, 30 * 60];
 
+/** How often a job is put off for GitHub's rate limits before that counts as a failed attempt. */
+export const MAX_RATE_LIMITED = 10;
+
 /** The requests one job may send to GitHub, far above what a normal one needs. */
 export const REQUEST_LIMIT = 500;

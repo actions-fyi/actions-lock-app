@@ -14,7 +14,7 @@ export interface Annotation {
 
 /** How a check run ends. */
 export interface CheckResult {
-  readonly conclusion: 'success' | 'neutral' | 'failure';
+  readonly conclusion: 'success' | 'neutral' | 'failure' | 'cancelled';
   readonly title: string;
   readonly summary: string;
   readonly text?: string;
@@ -106,6 +106,15 @@ export function success(title: string, summary: string): CheckResult {
 
 export function neutral(title: string, summary: string): CheckResult {
   return { conclusion: 'neutral', title, summary };
+}
+
+/** The end of a check that nobody needs any more. It doesn't pass, because nothing was checked. */
+export function superseded(): CheckResult {
+  return {
+    conclusion: 'cancelled',
+    title: 'No longer needed',
+    summary: 'The pull request was closed or has a newer commit, which gets its own check.',
+  };
 }
 
 /** The end of a check whose commit the app corrected. The fix gets a check of its own. */

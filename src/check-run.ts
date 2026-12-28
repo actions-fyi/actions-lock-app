@@ -45,24 +45,32 @@ export async function listCheckRuns(
   return undefined;
 }
 
+/** The run that an earlier attempt of the job left open. */
+export async function findOpenCheckRun(
+  client: RepositoryClient,
+  job: Job,
+): Promise<CheckRunId | undefined> {
+  const subject = subjectOf(job);
+  return (await listCheckRuns(client, job.headSha))?.find(
+    ({ status, external_id: externalId }) => status !== 'completed' && externalId === subject,
+  )?.id;
+}
+
 /**
  * Shows the check as running, and returns its ID. An attempt that failed
  * before may have left a run open, which is then used again.
  */
 export async function openCheckRun(client: RepositoryClient, job: Job): Promise<CheckRunId> {
   const { octokit, repository } = client;
-  const subject = subjectOf(job);
-  const open = (await listCheckRuns(client, job.headSha))?.find(
-    ({ status, external_id: externalId }) => status !== 'completed' && externalId === subject,
-  );
-  if (open) {
-    return open.id;
+  const open = await findOpenCheckRun(client, job);
+  if (open !== undefined) {
+    return open;
   }
   const created = await octokit.request('POST /repos/{owner}/{repo}/check-runs', {
     ...repository,
     name: CHECK_NAME,
     head_sha: job.headSha,
-    external_id: subject,
+    external_id: subjectOf(job),
     status: 'in_progress',
   });
   return created.data.id;
