@@ -94,7 +94,7 @@ Not covered are merge queues, forks, the Re-run button, the limits, webhooks tha
 
 The test app is a GitHub App and a Worker of its own, so a test never touches the live app. `cloudflare.config.ts` gives it another name, address, limit and pair of queues when `cf` runs with `--mode live-test`. It's installed only in the test repository. The live app is installed there too, but `.github/actions-lock.yml` turns it off. The test app reads `.github/actions-lock-test.yml` instead.
 
-The workflow finds them through these variables of this repository on GitHub:
+The workflow finds them through these variables of the environment `live-test` of this repository on GitHub. Limit the environment to the branches `gh-readonly-queue/main/*`, so that only the merge queue can use it. Each live test in the queue is recorded there as a deployment, which succeeds only if the whole test has passed.
 
 | Variable                | Value                                                                                        |
 | ----------------------- | -------------------------------------------------------------------------------------------- |
