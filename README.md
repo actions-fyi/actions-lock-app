@@ -78,7 +78,7 @@ pnpm build
 
 ## Live test
 
-The tests above use a simulated GitHub. Before a pull request is merged, the workflow `live-test.yml` also tests it on the real GitHub and Cloudflare. In the merge queue, it deploys the queued commit to a test app, opens pull requests in [actions-lock-live-test](https://github.com/actions-fyi/actions-lock-live-test), and waits for the app's checks and commits. If one isn't as expected, the pull request leaves the queue and nothing is deployed to the live app. The pull requests cover these cases:
+The tests above use a simulated GitHub. Before a pull request is merged, the workflow `live-test.yml` also tests it on the real GitHub and Cloudflare. In the merge queue, it deploys the queued commit to a test app, opens pull requests in a test repository, and waits for the app's checks and commits. If one isn't as expected, the pull request leaves the queue and nothing is deployed to the live app. The pull requests cover these cases:
 
 - A new action with the right entry in the lockfile passes.
 - A new action without an entry gets one, and the app's commit is signed, changes nothing else and passes.
@@ -94,14 +94,25 @@ Not covered are merge queues, forks, the Re-run button, the limits, webhooks tha
 
 The test app is a GitHub App and a Worker of its own, so a test never touches the live app. `cloudflare.config.ts` gives it another name, address, limit and pair of queues when `cf` runs with `--mode live-test`. It's installed only in the test repository. The live app is installed there too, but `.github/actions-lock.yml` turns it off. The test app reads `.github/actions-lock-test.yml` instead.
 
+The workflow finds them through these variables of this repository on GitHub:
+
+| Variable                | Value                                                                                        |
+| ----------------------- | -------------------------------------------------------------------------------------------- |
+| `LIVE_TEST_REPOSITORY`  | The test repository, as `owner/name`                                                         |
+| `LIVE_TEST_APP`         | The test GitHub App's name in the address of its page, such as `actions-lock-test`           |
+| `LIVE_TEST_DOMAIN`      | The test Worker's address, without `https://`                                                |
+| `OPENBAO_ADDRESS`       | The OpenBao server that hands out the Cloudflare token. It's also the audience of the login. |
+| `CLOUDFLARE_ACCOUNT_ID` | The Cloudflare account of the test Worker                                                    |
+
 The workflow only replaces the code, with a token that may edit nothing but the test Worker. It can't create anything. The Worker, its queues, triggers, address, limits and bindings come from a build on Cloudflare, like those of the live app, with these settings:
 
-| Setting        | Value                              |
-| -------------- | ---------------------------------- |
-| Project name   | `actions-lock-app-test`            |
-| Build command  | see below                          |
-| Deploy command | `npx cf deploy --prebuilt --force` |
-| Preview builds | Off                                |
+| Setting        | Value                                   |
+| -------------- | --------------------------------------- |
+| Project name   | `actions-lock-app-test`                 |
+| Build command  | see below                               |
+| Deploy command | `npx cf deploy --prebuilt --force`      |
+| Preview builds | Off                                     |
+| Build variable | `APP_DOMAIN`, the test Worker's address |
 
 Cloudflare starts a new project on `main`, so the build command switches to the branch whose settings should apply:
 
@@ -115,7 +126,9 @@ The test Worker needs the same three secrets as the live app, with the values of
 
 ## Deployment
 
-Cloudflare builds every push to `main` with `npx cf build` and deploys it with `npx cf deploy --prebuilt --force`. The first deployment creates the Worker, its queues and its address `lock.actions.fyi`. `--force` lets the configuration in this repository win over changes made in Cloudflare's dashboard. The build's API token needs the permissions to edit Queues and, for the zone `actions.fyi`, Workers Routes.
+Cloudflare builds every push to `main` with `npx cf build` and deploys it with `npx cf deploy --prebuilt --force`. The first deployment creates the Worker, its queues and its address. `--force` lets the configuration in this repository win over changes made in Cloudflare's dashboard. The build's API token needs the permissions to edit Queues and, for the zone of the domain, Workers Routes.
+
+The address comes from the build variable `APP_DOMAIN`, which is set on Cloudflare under **Settings > Build > Build variables and secrets**. It's either a domain in the same Cloudflare account, such as `lock.example.com`, or `workers.dev` for an address that Cloudflare chooses. A build without the variable fails, and the version before stays online.
 
 The Worker answers webhooks with the status 503 until it has these secrets, which are set in its settings on Cloudflare and stay there across deployments:
 
@@ -137,7 +150,7 @@ A version holds the code, the bindings and the secrets. If a secret was replaced
 
 The GitHub App needs these settings:
 
-- **Webhook URL:** `https://lock.actions.fyi/webhook`
+- **Webhook URL:** `https://<address>/webhook`
 - **Repository permissions:** Checks (read and write), Contents (read), Pull requests (read), Single file (read and write) with the path `.github/workflows/actions.lock`, Workflows (read and write)
 - **Events:** Pull request, Push, Check run
 

@@ -26,7 +26,7 @@ interface Outcome {
 }
 
 /** The test app, as in the address of its page on GitHub. */
-const APP_SLUG = 'actions-lock-test';
+const APP_SLUG = requireEnv('TEST_APP');
 const APP_LOGIN = `${APP_SLUG}[bot]`;
 /** The app usually takes about 10 seconds, and a few minutes when it has to wait for its limits. */
 const CHECK_TIMEOUT = 5 * 60 * 1000;
@@ -34,8 +34,8 @@ const HEAD_TIMEOUT = 60 * 1000;
 const POLL_INTERVAL = 5000;
 /** One failure can have a cause that passes, such as a webhook that GitHub lost. */
 const ATTEMPTS = 2;
-const BODY =
-  'The live test of [actions-lock-app](https://github.com/actions-fyi/actions-lock-app#live-test) opened this pull request, and closes it again.';
+const SOURCE = requireEnv('GITHUB_REPOSITORY');
+const BODY = `The live test of [${SOURCE}](${requireEnv('GITHUB_SERVER_URL')}/${SOURCE}#live-test) opened this pull request, and closes it again.`;
 
 function requireEnv(name: string): string {
   const value = process.env[name];

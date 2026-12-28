@@ -1,8 +1,9 @@
 name: Live Test
 # Tests a change on the real GitHub and Cloudflare before it's merged, and so before it's deployed.
 # In the merge queue it deploys the queued commit to the test app, a GitHub App and a Worker of
-# their own, opens real pull requests in actions-fyi/actions-lock-live-test, and checks that the
-# test app answers them correctly. The README describes the test app under "Live test".
+# their own, opens real pull requests in a test repository, and checks that the test app answers them
+# correctly. The README describes the test app and the repository variables LIVE_TEST_* under "Live
+# test".
 #
 # The job Live Test is the required check. A pull request that isn't queued yet has nothing to test
 # here, so there the check passes right away.
@@ -41,6 +42,18 @@ jobs:
     permissions:
       contents: read # Check the repository out
     steps:
+      - name: Check Settings
+        env:
+          LIVE_TEST_APP: ${{ vars.LIVE_TEST_APP }}
+          LIVE_TEST_DOMAIN: ${{ vars.LIVE_TEST_DOMAIN }}
+          LIVE_TEST_REPOSITORY: ${{ vars.LIVE_TEST_REPOSITORY }}
+        run: |
+          for name in LIVE_TEST_APP LIVE_TEST_DOMAIN LIVE_TEST_REPOSITORY; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::The repository variable $name is missing. The README describes it under Live test."
+              exit 1
+            fi
+          done
       - name: Checkout Repository
         uses: actions/checkout@v7.0.1
         with:
@@ -78,7 +91,7 @@ jobs:
     with:
       worker: actions-lock-app-test
       artifact: live-test-build
-      version-url: https://lock-test.actions.fyi/version
+      version-url: https://${{ vars.LIVE_TEST_DOMAIN }}/version
     secrets:
       CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
       CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
@@ -92,7 +105,8 @@ jobs:
       contents: read # Check the repository out
       id-token: write # Exchange the job's OIDC token with Octo STS
     env:
-      TEST_REPOSITORY: actions-fyi/actions-lock-live-test
+      TEST_APP: ${{ vars.LIVE_TEST_APP }}
+      TEST_REPOSITORY: ${{ vars.LIVE_TEST_REPOSITORY }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7.0.1

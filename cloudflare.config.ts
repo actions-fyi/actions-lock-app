@@ -19,11 +19,12 @@ const JOBS_PER_MINUTE = 30;
 /** How often lost webhooks are looked for. RESEND_INTERVAL in src/settings.ts has to match. */
 const RESEND_SCHEDULE = '*/10 * * * *';
 
-/** What one deployment of the app must not share with another. */
+/**
+ * What the app and its test app must not share. The names only have to be unique
+ * in one Cloudflare account, so they fit every account.
+ */
 interface Deployment {
   readonly name: string;
-  /** The only address: with a domain, the Worker gets none on workers.dev. */
-  readonly domain: string;
   readonly jobQueue: string;
   /** Gets the jobs whose attempts all failed, so that their check can be ended. */
   readonly failedJobQueue: string;
@@ -35,7 +36,6 @@ interface Deployment {
 
 const LIVE: Deployment = {
   name: 'actions-lock-app',
-  domain: 'lock.actions.fyi',
   jobQueue: 'actions-lock-jobs',
   failedJobQueue: 'actions-lock-failed-jobs',
   limitNamespace: '6417192',
@@ -45,7 +45,6 @@ const LIVE: Deployment = {
 /** The app that the live test deploys before each merge. The README describes it. */
 const TEST: Deployment = {
   name: 'actions-lock-app-test',
-  domain: 'lock-test.actions.fyi',
   jobQueue: 'actions-lock-test-jobs',
   failedJobQueue: 'actions-lock-test-failed-jobs',
   limitNamespace: '6417193',
@@ -55,13 +54,31 @@ const TEST: Deployment = {
 /** The mode of `cf build` and `cf deploy` that selects the test app. Vitest's own is `test`. */
 const TEST_MODE = 'live-test';
 
+/** The value of APP_DOMAIN for an address that Cloudflare chooses. */
+const NO_DOMAIN = 'workers.dev';
+
+/**
+ * Reads the app's own domain from the build variable APP_DOMAIN. With one, the
+ * Worker has no address on workers.dev.
+ */
+function readDomains(): string[] {
+  const { APP_DOMAIN: domain, WORKERS_CI: isCloudflareBuild } = process.env;
+  if (!domain && isCloudflareBuild) {
+    // Going on would take the address away from an app that is in use.
+    throw new Error(
+      `The build variable APP_DOMAIN is missing. Set it to the app's domain, or to ${NO_DOMAIN}.`,
+    );
+  }
+  return domain && domain !== NO_DOMAIN ? [domain] : [];
+}
+
 function configure(deployment: Deployment) {
-  const { name, domain, jobQueue, failedJobQueue, limitNamespace, configPath } = deployment;
+  const { name, jobQueue, failedJobQueue, limitNamespace, configPath } = deployment;
   return {
     name,
     entrypoint,
     compatibilityDate: '2026-12-17',
-    domains: [domain],
+    domains: readDomains(),
     observability: {
       enabled: true,
       logs: { enabled: true },
