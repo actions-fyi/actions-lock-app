@@ -20,7 +20,7 @@ GitHub keeps one result per commit. When the same commit is checked for several 
 
 If GitHub doesn't answer, the app tries again up to three times over about 36 minutes. After that the check fails and asks for a re-run.
 
-When GitHub reports a rate limit, the app tries again at the time GitHub names. An organization or user account can also start about 40 checks a minute. Further ones begin a little later, and none is dropped. A check that had to wait is skipped if the pull request has a newer commit by then.
+When GitHub reports a rate limit, the app tries again at the time GitHub names. An organization or user account can also start about 30 checks a minute. Further ones show that they are waiting and begin a little later. None is dropped. A check that had to wait is skipped if the pull request has a newer commit by then.
 
 ## What it commits
 

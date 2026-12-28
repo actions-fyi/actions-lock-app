@@ -1,7 +1,7 @@
 import { delayAfterRateLimit, delayOverLimit } from './delays.ts';
 import { subjectOf, type Job } from './job.ts';
 import { RateLimitError } from './rate-limit.ts';
-import { giveUp, runJob } from './run-job.ts';
+import { announce, giveUp, runJob } from './run-job.ts';
 import { hasSecrets, type Secrets } from './secrets.ts';
 import { MAX_RATE_LIMITED, RETRY_DELAYS } from './settings.ts';
 import { receiveWebhook } from './webhook.ts';
@@ -36,6 +36,12 @@ async function handle(message: Message<Job>, hasFailed: boolean, env: AppEnv): P
     if (!hasFailed) {
       const { success } = await env.INSTALLATION_LIMIT.limit({ key: String(job.installationId) });
       if (!success) {
+        // Once is enough, as the run stays open until the job ends it.
+        if (job.postponed === undefined && !(await announce(job, env))) {
+          console.log({ ...about, outcome: 'off' });
+          message.ack();
+          return;
+        }
         const postponed = (job.postponed ?? 0) + 1;
         await putOff({ ...job, postponed }, delayOverLimit(postponed), 'postponed');
         return;

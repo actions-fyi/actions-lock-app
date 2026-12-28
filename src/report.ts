@@ -108,13 +108,18 @@ export function neutral(title: string, summary: string): CheckResult {
   return { conclusion: 'neutral', title, summary };
 }
 
-/** The end of a check that nobody needs any more. It doesn't pass, because nothing was checked. */
-export function superseded(): CheckResult {
+/** What a check shows before it starts. */
+export function waiting(): Pick<CheckResult, 'title' | 'summary'> {
   return {
-    conclusion: 'cancelled',
-    title: 'No longer needed',
-    summary: 'The pull request was closed or has a newer commit, which gets its own check.',
+    title: 'Waiting to start',
+    summary:
+      'Many checks of this organization or user account started at once. This one starts by itself in a few minutes.',
   };
+}
+
+/** The end of a check that nobody needs any more. It doesn't pass, because nothing was checked. */
+export function cancelled(summary: string): CheckResult {
+  return { conclusion: 'cancelled', title: 'No longer needed', summary };
 }
 
 /** The end of a check whose commit the app corrected. The fix gets a check of its own. */

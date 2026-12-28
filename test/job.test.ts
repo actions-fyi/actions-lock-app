@@ -485,22 +485,77 @@ describe('a job that has to wait', () => {
   it('goes back into the queue when its installation has too many', async () => {
     const send = spyOnQueue();
     const github = new FakeGitHub(correct);
-    // The limiter of the config, which only counts this test's jobs under this number.
+    // The limiter of the config, once another job has used up what is left.
     const limiter = env.INSTALLATION_LIMIT;
-    const job = { ...pullRequestJob, installationId: 99 };
-    const outcomes = await Promise.all(
-      Array.from({ length: 41 }, () => limiter.limit({ key: '99' })),
-    );
-    expect(outcomes.filter(({ success }) => success)).toHaveLength(40);
+    const key = String(pullRequestJob.installationId);
+    await limiter.limit({ key, delta: 30 });
+    expect(await limiter.limit({ key: '8' })).toEqual({ success: true });
 
-    expect(await run(github, { job, limiter })).toBe('done');
-    expect(send.mock.calls).toEqual([[{ ...job, postponed: 1 }, { delaySeconds: 10 }]]);
-    expect(github.tokenRequests).toEqual([]);
-
-    send.mockClear();
     expect(await run(github, { limiter })).toBe('done');
+    expect(send.mock.calls).toEqual([[{ ...pullRequestJob, postponed: 1 }, { delaySeconds: 10 }]]);
+    expect(github.checkRuns).toMatchObject([
+      { status: 'queued', external_id: 'pull/5', output: { title: 'Waiting to start' } },
+    ]);
+  });
+
+  const FULL: RateLimit = { limit: () => Promise.resolve({ success: false }) };
+
+  it('uses the check that shows it as waiting, and opens no second one', async () => {
+    const send = spyOnQueue();
+    const github = new FakeGitHub(correct);
+    await run(github, { limiter: FULL });
+    const job = { ...pullRequestJob, postponed: 1 };
+    await run(github, { job, limiter: FULL });
+    expect(send.mock.lastCall?.[0]).toEqual({ ...job, postponed: 2 });
+    // The second time asks GitHub nothing.
+    expect(github.tokenRequests).toHaveLength(1);
+    await run(github, { job });
+    expect(github.checkRuns).toMatchObject([{ status: 'completed', conclusion: 'success' }]);
+  });
+
+  it('keeps another check of the commit from passing in the meantime', async () => {
+    const send = spyOnQueue();
+    const github = new FakeGitHub(correct);
+    const { pullNumber: _, ...other } = pullRequestJob;
+    await run(github, { limiter: FULL });
+    await run(github, { job: other });
+    expect(github.checkRuns).toMatchObject([
+      { status: 'queued' },
+      { conclusion: 'failure', external_id: 'push:held' },
+    ]);
+    expect(send.mock.lastCall).toEqual([{ ...other, waits: 1 }, { delaySeconds: 30 }]);
+    await run(github, { job: { ...pullRequestJob, postponed: 1 } });
+    expect(github.checkRuns[0]).toMatchObject({ conclusion: 'success', external_id: 'pull/5' });
+  });
+
+  it('is not put off when the config turns the app off', async () => {
+    const send = spyOnQueue();
+    const github = new FakeGitHub({ ...correct, main: { [CONFIG]: 'mode: off' } });
+    expect(await run(github, { limiter: FULL })).toBe('done');
     expect(send).not.toHaveBeenCalled();
-    expect(github.checkRuns).toMatchObject([{ conclusion: 'success' }]);
+    expect(github.checkRuns).toEqual([]);
+  });
+
+  it('ends its waiting check when the app was turned off in the meantime', async () => {
+    const github = new FakeGitHub({ ...correct, main: { [CONFIG]: 'mode: off' } });
+    github.checkRuns.push({
+      id: 1,
+      status: 'queued',
+      external_id: 'pull/5',
+      head_sha: pullRequestJob.headSha,
+    });
+    await run(github, { job: { ...pullRequestJob, postponed: 1 } });
+    expect(github.checkRuns).toMatchObject([{ status: 'completed', conclusion: 'cancelled' }]);
+  });
+
+  it('follows GitHub’s rate limit when it can’t show that it waits', async () => {
+    const send = spyOnQueue();
+    const overrides = [http.post(`${REPOSITORY}/check-runs`, refuse(429, { 'retry-after': '90' }))];
+    expect(await run(new FakeGitHub(correct), { limiter: FULL, overrides })).toBe('done');
+    // Not marked as postponed, so that it tries to show it again.
+    expect(send.mock.calls).toEqual([
+      [{ ...pullRequestJob, rateLimited: 1 }, { delaySeconds: 90 }],
+    ]);
   });
 
   it.each([
@@ -510,9 +565,8 @@ describe('a job that has to wait', () => {
   ])('spreads postponement %i over up to %i seconds', async (postponed, longest) => {
     vi.mocked(Math.random).mockReturnValue(0.9999);
     const send = spyOnQueue();
-    const limiter = { limit: () => Promise.resolve({ success: false }) };
     const job = { ...pullRequestJob, ...(postponed > 1 && { postponed: postponed - 1 }) };
-    expect(await run(new FakeGitHub(correct), { job, limiter })).toBe('done');
+    expect(await run(new FakeGitHub(correct), { job, limiter: FULL })).toBe('done');
     expect(send.mock.calls).toEqual([[{ ...job, postponed }, { delaySeconds: longest }]]);
   });
 
