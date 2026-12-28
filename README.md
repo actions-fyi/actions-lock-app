@@ -20,6 +20,8 @@ GitHub keeps one result per commit. When the same commit is checked for several 
 
 If GitHub doesn't answer, the app tries again up to three times over about 36 minutes. After that the check fails and asks for a re-run.
 
+When GitHub reports a rate limit, the app tries again at the time GitHub names. An organization or user account can also start about 30 checks a minute. Further ones show that they are waiting and begin a little later. None is dropped. A check that had to wait is skipped if the pull request has a newer commit by then.
+
 ## What it commits
 
 A lockfile makes sure that the code you reviewed is the code that runs. So the app only commits what follows from the pull request itself, compared with the commit it branched off:
@@ -55,6 +57,8 @@ An unknown key or value fails the check.
 ## How it works
 
 One Cloudflare Worker receives the webhooks, checks their signature and puts a job on a queue. The same Worker takes the jobs from the queue, reads the files through GitHub's API and checks them with [`@actions-fyi/actions-lock`](https://github.com/actions-fyi/actions-lock-ts). It runs no code from the repository, and stores nothing but the jobs in the queue.
+
+At most 10 jobs run at once. A job that has to wait, for example for GitHub's rate limit, goes back into the queue with a delay, so nothing runs in the meantime. Cloudflare's [rate limiter](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) counts the jobs of each installation. It's approximate and counts separately in each Cloudflare location. The limits are in `cloudflare.config.ts`.
 
 Each job gets a token for its one repository, which can read its files and write checks, but can't change files. Only when there is something to commit, the job gets a second token, which it only uses to write the lockfile.
 

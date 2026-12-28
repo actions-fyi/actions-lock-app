@@ -13,6 +13,10 @@ export interface Job {
   readonly queuedFor?: string;
   /** How often the job has waited for another check of its commit. */
   readonly waits?: number;
+  /** How often the job was put off because its installation had too many. */
+  readonly postponed?: number;
+  /** How often the job was put off because GitHub reported a rate limit. */
+  readonly rateLimited?: number;
 }
 
 const PULL_PREFIX = 'pull/';

@@ -1,6 +1,6 @@
 import type { RepositoryClient } from './github.ts';
 import { subjectOf, type Job } from './job.ts';
-import type { CheckResult } from './report.ts';
+import { waiting, type CheckResult } from './report.ts';
 import { CHECK_NAME } from './settings.ts';
 
 export type CheckRunId = number | bigint;
@@ -45,25 +45,40 @@ export async function listCheckRuns(
   return undefined;
 }
 
+/** The run that an earlier attempt of the job left open. */
+export async function findOpenCheckRun(
+  client: RepositoryClient,
+  job: Job,
+): Promise<CheckRunId | undefined> {
+  const subject = subjectOf(job);
+  return (await listCheckRuns(client, job.headSha))?.find(
+    ({ status, external_id: externalId }) => status !== 'completed' && externalId === subject,
+  )?.id;
+}
+
 /**
  * Shows the check as running, and returns its ID. An attempt that failed
  * before may have left a run open, which is then used again.
+ *
+ * @param status What a new run shows. A queued one says that it waits for other jobs.
  */
-export async function openCheckRun(client: RepositoryClient, job: Job): Promise<CheckRunId> {
+export async function openCheckRun(
+  client: RepositoryClient,
+  job: Job,
+  status: 'in_progress' | 'queued' = 'in_progress',
+): Promise<CheckRunId> {
   const { octokit, repository } = client;
-  const subject = subjectOf(job);
-  const open = (await listCheckRuns(client, job.headSha))?.find(
-    ({ status, external_id: externalId }) => status !== 'completed' && externalId === subject,
-  );
-  if (open) {
-    return open.id;
+  const open = await findOpenCheckRun(client, job);
+  if (open !== undefined) {
+    return open;
   }
   const created = await octokit.request('POST /repos/{owner}/{repo}/check-runs', {
     ...repository,
     name: CHECK_NAME,
     head_sha: job.headSha,
-    external_id: subject,
-    status: 'in_progress',
+    external_id: subjectOf(job),
+    status,
+    ...(status === 'queued' && { output: waiting() }),
   });
   return created.data.id;
 }

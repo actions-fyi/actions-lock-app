@@ -3,6 +3,7 @@ import type { GitHubClient } from '@actions-fyi/actions-lock';
 import { createAppAuth } from '@octokit/auth-app';
 import { Octokit } from '@octokit/core';
 import type { Job } from './job.ts';
+import { rateLimitIn, rateLimitOf, type RateLimitError } from './rate-limit.ts';
 import type { Secrets } from './secrets.ts';
 import { APP_NAME, REQUEST_LIMIT } from './settings.ts';
 
@@ -28,6 +29,7 @@ export class RepositoryClient {
   readonly library: GitHubClient;
   readonly #getToken: GetToken;
   #requests = 0;
+  #rateLimit: RateLimitError | undefined;
 
   private constructor(
     token: string,
@@ -55,13 +57,17 @@ export class RepositoryClient {
         .toString(),
     });
     const getToken: GetToken = async (permissions) => {
-      const { token } = await auth({
-        type: 'installation',
-        installationId: job.installationId,
-        repositoryIds: [job.repository.id],
-        permissions,
-      });
-      return token;
+      try {
+        const { token } = await auth({
+          type: 'installation',
+          installationId: job.installationId,
+          repositoryIds: [job.repository.id],
+          permissions,
+        });
+        return token;
+      } catch (error) {
+        throw rateLimitOf(error) ?? error;
+      }
     };
     return new RepositoryClient(
       await getToken(PERMISSIONS),
@@ -82,12 +88,28 @@ export class RepositoryClient {
   #createOctokit(token: string): Octokit {
     const octokit = new Octokit({ auth: token, userAgent: APP_NAME });
     octokit.hook.before('request', () => {
+      // GitHub may block an app that goes on asking.
+      if (this.#rateLimit) {
+        throw this.#rateLimit;
+      }
       this.#requests++;
       if (this.isOverLimit) {
         throw new Error('The job sent too many requests');
       }
     });
+    octokit.hook.after('request', (response) => {
+      this.#rateLimit ??= rateLimitIn(response);
+    });
+    octokit.hook.error('request', (error) => {
+      this.#rateLimit ??= rateLimitOf(error);
+      throw error;
+    });
     return octokit;
+  }
+
+  /** The rate limit GitHub reported, after which the client sends nothing more. */
+  get rateLimit(): RateLimitError | undefined {
+    return this.#rateLimit;
   }
 
   get requests(): number {

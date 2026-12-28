@@ -47,7 +47,7 @@ function findOthers(runs: readonly CheckRun[], job: Job): readonly Other[] {
 }
 
 /** Whether the pull request still is about the commit. A closed one gets a check when it opens again. */
-async function isCurrent(
+export async function isCurrent(
   { octokit, repository }: RepositoryClient,
   { pullNumber }: Subject,
   headSha: string,

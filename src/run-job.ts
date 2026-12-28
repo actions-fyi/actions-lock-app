@@ -1,11 +1,11 @@
-import { completeCheckRun, openCheckRun, type CheckRunId } from './check-run.ts';
+import { completeCheckRun, findOpenCheckRun, openCheckRun, type CheckRunId } from './check-run.ts';
 import { checkLockfile, readConfig } from './check.ts';
 import { ConfigError } from './config.ts';
 import { commitLockfile } from './fix.ts';
 import { RepositoryClient } from './github.ts';
 import { heldSubject, subjectOf, type Job } from './job.ts';
-import { readOtherChecks, type OtherChecks } from './other-checks.ts';
-import { failure, fixed, held, uncommitted, type CheckResult } from './report.ts';
+import { isCurrent, readOtherChecks, type OtherChecks } from './other-checks.ts';
+import { cancelled, failure, fixed, held, uncommitted, type CheckResult } from './report.ts';
 import { RETRY_DELAYS } from './settings.ts';
 
 type Credentials = Parameters<typeof RepositoryClient.connect>[1];
@@ -62,15 +62,52 @@ async function finish(
   return after.kind === 'failed' || after.kind === 'unknown' ? await hold(after) : undefined;
 }
 
-/** Runs a job. Running it again does no harm. */
-export async function runJob(
+/**
+ * Connects to GitHub for a job.
+ *
+ * @throws {RateLimitError} when GitHub reported a rate limit, whatever error it led to.
+ */
+async function withClient<T>(
   job: Job,
   credentials: Credentials,
-  enqueue: Enqueue,
-): Promise<JobOutcome> {
+  use: (client: RepositoryClient) => Promise<T>,
+): Promise<T> {
   const client = await RepositoryClient.connect(job, credentials);
+  try {
+    return await use(client);
+  } catch (error) {
+    throw client.rateLimit ?? error;
+  }
+}
+
+function isOff(config: Awaited<ReturnType<typeof readConfig>>): boolean {
+  return !(config instanceof ConfigError) && config.mode === 'off';
+}
+
+/** Ends the run that a job opened before it was put off, if there is one. */
+async function cancel(client: RepositoryClient, job: Job, reason: string): Promise<void> {
+  const open = await findOpenCheckRun(client, job);
+  if (open !== undefined) {
+    await completeCheckRun(client, open, cancelled(reason));
+  }
+}
+
+async function check(client: RepositoryClient, job: Job, enqueue: Enqueue): Promise<JobOutcome> {
+  // While a job was put off, a newer commit may have made it pointless.
+  const wasPutOff = job.postponed !== undefined || job.rateLimited !== undefined;
+  if (wasPutOff && !(await isCurrent(client, job, job.headSha))) {
+    await cancel(
+      client,
+      job,
+      'The pull request was closed or has a newer commit, which gets its own check.',
+    );
+    return { outcome: 'superseded', requests: client.requests };
+  }
   const config = await readConfig(client);
-  if (!(config instanceof ConfigError) && config.mode === 'off') {
+  if (isOff(config)) {
+    if (wasPutOff) {
+      await cancel(client, job, 'The app was turned off for this repository.');
+    }
     return { outcome: 'off', requests: client.requests };
   }
   const checkRun = await openCheckRun(client, job);
@@ -97,16 +134,47 @@ export async function runJob(
   };
 }
 
+/**
+ * Runs a job. Running it again does no harm.
+ *
+ * @throws {RateLimitError} when the job has to run again after a pause.
+ */
+export async function runJob(
+  job: Job,
+  credentials: Credentials,
+  enqueue: Enqueue,
+): Promise<JobOutcome> {
+  return await withClient(job, credentials, (client) => check(client, job, enqueue));
+}
+
+/**
+ * Shows the check of a job that is about to be put off as waiting. Without it,
+ * the commit could show that another check passed until the job runs.
+ *
+ * @returns Whether the job is needed at all.
+ * @throws {RateLimitError} when GitHub takes no requests at the moment.
+ */
+export async function announce(job: Job, credentials: Credentials): Promise<boolean> {
+  return await withClient(job, credentials, async (client) => {
+    if (isOff(await readConfig(client))) {
+      return false;
+    }
+    await openCheckRun(client, job, 'queued');
+    return true;
+  });
+}
+
 /** Ends the check of a job whose attempts all failed, so that it never hangs. */
 export async function giveUp(job: Job, credentials: Credentials): Promise<JobOutcome> {
-  const client = await RepositoryClient.connect(job, credentials);
-  await completeCheckRun(
-    client,
-    await openCheckRun(client, job),
-    failure(
-      'The check could not finish',
-      'GitHub did not answer every question, even after several attempts. Press Re-run to try again.',
-    ),
-  );
-  return { outcome: 'gave-up', requests: client.requests };
+  return await withClient(job, credentials, async (client) => {
+    await completeCheckRun(
+      client,
+      await openCheckRun(client, job),
+      failure(
+        'The check could not finish',
+        'GitHub did not answer every question, even after several attempts. Press Re-run to try again.',
+      ),
+    );
+    return { outcome: 'gave-up', requests: client.requests };
+  });
 }
