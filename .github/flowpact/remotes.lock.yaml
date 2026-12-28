@@ -414,6 +414,30 @@ remotes:
       - cache-primary-key
       - cache-matched-key
       - node-version
+  actions/upload-artifact@v7.0.2:
+    sha: cf430e030ddbb5b0abf93d22962f4752f3646cd9
+    kind: action
+    using: node24
+    inputs:
+      name:
+        default: artifact
+      path:
+        required: true
+      if-no-files-found:
+        default: warn
+      retention-days: {}
+      compression-level:
+        default: '6'
+      overwrite:
+        default: 'false'
+      include-hidden-files:
+        default: 'false'
+      archive:
+        default: 'true'
+    outputs:
+      - artifact-id
+      - artifact-url
+      - artifact-digest
   octo-sts/action@v1.1.1:
     sha: f603d3be9d8dd9871a265776e625a27b00effe05
     kind: action
@@ -427,3 +451,26 @@ remotes:
         required: true
     outputs:
       - token
+  pnpm/action-setup@v6.1.1:
+    sha: 73e46992e05b19abd31f2f3c20e0e7370d762115
+    kind: action
+    using: node24
+    inputs:
+      version: {}
+      dest:
+        default: ~/setup-pnpm
+      run_install:
+        default: 'null'
+      cache:
+        default: 'false'
+      cache_dependency_path:
+        default: pnpm-lock.yaml
+      package_json_file:
+        default: package.json
+      standalone:
+        default: 'false'
+    outputs:
+      - dest
+      - bin_dest
+unreadable:
+  actions-fyi/shared-workflows/.github/workflows/_cloudflare-test-deploy.yml@v17.1.0: actions-fyi/shared-workflows@v17.1.0 not found, or not readable with this token
