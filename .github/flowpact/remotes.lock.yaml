@@ -25,8 +25,8 @@ remotes:
         issues: write
         id-token: write
         actions: read
-  actions-fyi/shared-workflows/.github/workflows/_cloudflare-test-deploy.yml@v17.2.0:
-    sha: 54e5ff90683c2f54a086989311e65a76fafffeb5
+  actions-fyi/shared-workflows/.github/workflows/_cloudflare-test-deploy.yml@v17.3.0:
+    sha: 5ac640b1b946c4b449f4435df3e4bcf5ea799fd8
     kind: workflow
     inputs:
       worker:
@@ -321,6 +321,40 @@ remotes:
         contents: read
       api-level:
         pull-requests: read
+  actions-fyi/shared-workflows/.github/workflows/_typescript.yml@v17.3.0:
+    sha: 5ac640b1b946c4b449f4435df3e4bcf5ea799fd8
+    kind: workflow
+    inputs:
+      scripts:
+        type: string
+        default: typecheck lint format:check build test
+      working-directory:
+        type: string
+        default: .
+      coverage-file:
+        type: string
+        default: coverage/cobertura-coverage.xml
+      coverage-language:
+        type: string
+        default: typescript
+      artifact-path:
+        type: string
+        default: ''
+      artifact-name:
+        type: string
+        default: build
+      minor-types:
+        type: string
+        default: feat refactor
+    jobPermissions:
+      project:
+        contents: read
+      check:
+        contents: read
+      api:
+        contents: read
+      api-level:
+        pull-requests: read
   actions-fyi/shared-workflows/.github/workflows/_vulncheck-upload.yml@v17.2.0:
     sha: 54e5ff90683c2f54a086989311e65a76fafffeb5
     kind: workflow
@@ -438,30 +472,6 @@ remotes:
       - cache-primary-key
       - cache-matched-key
       - node-version
-  actions/upload-artifact@v7.0.2:
-    sha: cf430e030ddbb5b0abf93d22962f4752f3646cd9
-    kind: action
-    using: node24
-    inputs:
-      name:
-        default: artifact
-      path:
-        required: true
-      if-no-files-found:
-        default: warn
-      retention-days: {}
-      compression-level:
-        default: '6'
-      overwrite:
-        default: 'false'
-      include-hidden-files:
-        default: 'false'
-      archive:
-        default: 'true'
-    outputs:
-      - artifact-id
-      - artifact-url
-      - artifact-digest
   octo-sts/action@v1.1.1:
     sha: f603d3be9d8dd9871a265776e625a27b00effe05
     kind: action
@@ -475,24 +485,3 @@ remotes:
         required: true
     outputs:
       - token
-  pnpm/action-setup@v6.1.1:
-    sha: 73e46992e05b19abd31f2f3c20e0e7370d762115
-    kind: action
-    using: node24
-    inputs:
-      version: {}
-      dest:
-        default: ~/setup-pnpm
-      run_install:
-        default: 'null'
-      cache:
-        default: 'false'
-      cache_dependency_path:
-        default: pnpm-lock.yaml
-      package_json_file:
-        default: package.json
-      standalone:
-        default: 'false'
-    outputs:
-      - dest
-      - bin_dest
