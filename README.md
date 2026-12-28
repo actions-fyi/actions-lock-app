@@ -76,6 +76,20 @@ pnpm build
 
 `pnpm dev` starts the Worker locally, with the secrets below in `.dev.vars`.
 
+## Live test
+
+The tests above use a simulated GitHub. After each deployment and every six hours, the workflow `live-test.yml` also tests the live app: it opens pull requests in [actions-lock-live-test](https://github.com/actions-fyi/actions-lock-live-test), waits for the app's checks and commits, and closes them again. They cover these cases:
+
+- A new action with the right entry in the lockfile passes.
+- A new action without an entry gets one, and the app's commit is signed, changes nothing else and passes.
+- A new action that is locked to an older commit gets the current one.
+- A new action in a workflow that the lockfile leaves out fails.
+- Two pull requests with the same commit show the worse result, until the one that fails is closed.
+
+A case that fails is tried once more. If it fails again, the workflow opens an issue in this repository, and closes it once the test passes. The cases are in `live-test/scenarios.ts`, and `pnpm test` runs them against the simulated GitHub, so a change to the app that needs other expectations shows up before it's merged.
+
+Not covered are merge queues, forks, the Re-run button, the limits, webhooks that GitHub sends again, and two checks of one commit that end at the same moment.
+
 ## Deployment
 
 Cloudflare builds every push to `main` with `npx cf build` and deploys it with `npx cf deploy --prebuilt --force`. The first deployment creates the Worker, its queues and its address `lock.actions.fyi`. `--force` lets the configuration in this repository win over changes made in Cloudflare's dashboard. The build's API token needs the permissions to edit Queues and, for the zone `actions.fyi`, Workers Routes.
@@ -87,6 +101,16 @@ The Worker answers webhooks with the status 503 until it has these secrets, whic
 | `GITHUB_APP_ID`         | The numeric ID of the GitHub App.                                |
 | `GITHUB_PRIVATE_KEY`    | Its private key, the whole content of the file GitHub downloads. |
 | `GITHUB_WEBHOOK_SECRET` | The secret that the app's webhook is set up with.                |
+
+### Going back to the previous version
+
+If a deployment breaks the app, its check may fail everywhere, also on the pull request that would fix it. Going back needs no merge:
+
+1. In Cloudflare, open [Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages), select `actions-lock-app` and then **Deployments**. Open the menu next to the last version that worked, and select **Rollback**.
+2. Revert the faulty pull request on GitHub right away. Cloudflare deploys every merge to `main`, so any other one, such as an update by Renovate, would bring the fault back. If the revert has to wait, disconnect the repository under **Settings > Builds** until then.
+3. Press **Re-run** on checks that failed because of the fault. Webhooks that got lost arrive again by themselves.
+
+A version holds the code, the bindings and the secrets. If a secret was replaced since that version, the rollback brings the old one back, which GitHub may no longer accept. Then choose a version after the change, or only revert. The version doesn't bring back the queues' settings, the schedule or the address, so a fault in those needs a change in the dashboard until the revert is deployed.
 
 The GitHub App needs these settings:
 
