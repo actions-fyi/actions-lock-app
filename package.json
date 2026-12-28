@@ -9,6 +9,7 @@
   "type": "module",
   "scripts": {
     "build": "cf build",
+    "build:live-test": "cf build --mode live-test",
     "dev": "cf dev",
     "format": "oxfmt",
     "format:check": "oxfmt --check",

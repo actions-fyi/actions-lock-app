@@ -11,7 +11,7 @@ name: Live Test
 #
 # In a merge queue, this file and everything else in the repository come from the queued commit. So
 # the jobs hold no more than this:
-# - Build runs the queued code and its dependencies, and has no credentials.
+# - Build runs the queued code and its dependencies, and has no credentials. It's a shared workflow.
 # - Deploy gets the token for Cloudflare. It's a shared workflow at an immutable tag, which runs
 #   nothing from here; see there. OpenBao gives the token to no other workflow.
 # - Pull Requests runs the queued live-test/run.ts, without dependencies, with a token of Octo STS
@@ -38,37 +38,16 @@ jobs:
   build:
     name: Build
     if: github.event_name == 'merge_group'
-    runs-on: ubuntu-24.04-firewall
-    timeout-minutes: 10
+    # What the jobs of _typescript.yml declare; a called job can't get more.
     permissions:
-      contents: read # Check the repository out
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-      - name: Setup Node.js
-        uses: actions/setup-node@v7.2.0
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6.1.1
-      - name: Install Dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Build
-        env:
-          CF_SEND_TELEMETRY: "false" # No usage metrics to Cloudflare
-        run: pnpm exec cf build --mode live-test
-      # .cloudflare is a hidden directory, which the action skips by default.
-      - name: Upload Build
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: live-test-build
-          path: .cloudflare/output/v1/workers/default
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 1
+      contents: read # Read package.json and the lockfile, and check the repository out
+      # Unused in a merge queue, but _typescript.yml declares it for the API level of pull requests.
+      pull-requests: read # Read the pull request's title for its API level
+    uses: actions-fyi/shared-workflows/.github/workflows/_typescript.yml@v17.3.0
+    with:
+      scripts: build:live-test
+      artifact-path: .cloudflare/output/v1/workers/default
+      artifact-name: live-test-build
 
   deploy:
     name: Deploy
@@ -76,7 +55,7 @@ jobs:
     # What the job of _cloudflare-test-deploy.yml declares; a called job can't get more.
     permissions:
       id-token: write # Log in to OpenBao for a token that may only edit the test Worker
-    uses: actions-fyi/shared-workflows/.github/workflows/_cloudflare-test-deploy.yml@v17.2.0
+    uses: actions-fyi/shared-workflows/.github/workflows/_cloudflare-test-deploy.yml@v17.3.0
     with:
       worker: actions-lock-app-test
       artifact: live-test-build
