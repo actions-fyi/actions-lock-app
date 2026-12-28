@@ -472,5 +472,3 @@ remotes:
     outputs:
       - dest
       - bin_dest
-unreadable:
-  actions-fyi/shared-workflows/.github/workflows/_cloudflare-test-deploy.yml@v17.1.0: actions-fyi/shared-workflows@v17.1.0 not found, or not readable with this token
