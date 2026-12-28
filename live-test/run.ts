@@ -26,7 +26,7 @@ interface Outcome {
 }
 
 /** The test app, as in the address of its page on GitHub. */
-const APP_SLUG = requireEnv('TEST_APP');
+const APP_SLUG = requireEnv('LIVE_TEST_APP');
 const APP_LOGIN = `${APP_SLUG}[bot]`;
 /** The app usually takes about 10 seconds, and a few minutes when it has to wait for its limits. */
 const CHECK_TIMEOUT = 5 * 60 * 1000;
@@ -264,7 +264,7 @@ async function publish(report: string): Promise<void> {
 
 const repository = new TestRepository({
   apiUrl: process.env['GITHUB_API_URL'] ?? 'https://api.github.com',
-  name: requireEnv('TEST_REPOSITORY'),
+  name: requireEnv('LIVE_TEST_REPOSITORY'),
   token: requireEnv('TEST_REPOSITORY_TOKEN'),
   appSlug: APP_SLUG,
 });

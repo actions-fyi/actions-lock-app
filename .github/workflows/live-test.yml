@@ -11,14 +11,13 @@ name: Live Test
 #
 # In a merge queue, this file and everything else in the repository come from the queued commit. So
 # the jobs hold no more than this:
-# - Settings reads the environment's variables, which aren't secret.
 # - Build runs the queued code and its dependencies, and has no credentials.
 # - Deploy gets the token for Cloudflare. It's a shared workflow at an immutable tag, which runs
 #   nothing from here; see there. OpenBao gives the token to no other workflow.
 # - Pull Requests runs the queued live-test/run.ts, without dependencies, with a token of Octo STS
 #   for the test repository alone. GITHUB_TOKEN can't do that, as it never may write workflow files.
 #   The trust policy is .github/chainguard/actions-lock-app.sts.yaml in the test repository, and
-#   accepts only this file in the merge queue.
+#   accepts only this file in the merge queue and the environment.
 on:
   pull_request:
   merge_group:
@@ -36,43 +35,9 @@ defaults:
     shell: bash
 
 jobs:
-  settings:
-    name: Settings
-    if: github.event_name == 'merge_group'
-    runs-on: ubuntu-24.04-firewall
-    timeout-minutes: 5
-    environment:
-      name: live-test
-      deployment: false # The job Live Test records it
-    permissions:
-      contents: read # Let the egress firewall read its policy
-    outputs:
-      app: ${{ steps.settings.outputs.app }}
-      domain: ${{ steps.settings.outputs.domain }}
-      repository: ${{ steps.settings.outputs.repository }}
-    steps:
-      - name: Read Settings
-        id: settings
-        env:
-          LIVE_TEST_APP: ${{ vars.LIVE_TEST_APP }}
-          LIVE_TEST_DOMAIN: ${{ vars.LIVE_TEST_DOMAIN }}
-          LIVE_TEST_REPOSITORY: ${{ vars.LIVE_TEST_REPOSITORY }}
-        run: |
-          for name in LIVE_TEST_APP LIVE_TEST_DOMAIN LIVE_TEST_REPOSITORY; do
-            if [[ -z "${!name}" ]]; then
-              echo "::error::The variable $name of the environment live-test is missing. The README describes it under Live test."
-              exit 1
-            fi
-          done
-          {
-            echo "app=$LIVE_TEST_APP"
-            echo "domain=$LIVE_TEST_DOMAIN"
-            echo "repository=$LIVE_TEST_REPOSITORY"
-          } >> "$GITHUB_OUTPUT"
-
   build:
     name: Build
-    needs: settings
+    if: github.event_name == 'merge_group'
     runs-on: ubuntu-24.04-firewall
     timeout-minutes: 10
     permissions:
@@ -107,15 +72,14 @@ jobs:
 
   deploy:
     name: Deploy
-    needs: [settings, build]
+    needs: build
     # What the job of _cloudflare-test-deploy.yml declares; a called job can't get more.
     permissions:
       id-token: write # Log in to OpenBao for a token that may only edit the test Worker
-    uses: actions-fyi/shared-workflows/.github/workflows/_cloudflare-test-deploy.yml@v17.1.0
+    uses: actions-fyi/shared-workflows/.github/workflows/_cloudflare-test-deploy.yml@v17.2.0
     with:
       worker: actions-lock-app-test
       artifact: live-test-build
-      version-url: https://${{ needs.settings.outputs.domain }}/version
       environment: live-test
     secrets:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }} # From the environment
@@ -124,15 +88,16 @@ jobs:
 
   test:
     name: Pull Requests
-    needs: [settings, deploy]
+    needs: deploy
     runs-on: ubuntu-24.04-firewall
     timeout-minutes: 30
+    # The rule of Octo STS requires this environment.
+    environment:
+      name: live-test
+      deployment: false # The job Live Test records it
     permissions:
       contents: read # Check the repository out
       id-token: write # Exchange the job's OIDC token with Octo STS
-    env:
-      TEST_APP: ${{ needs.settings.outputs.app }}
-      TEST_REPOSITORY: ${{ needs.settings.outputs.repository }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7.0.1
@@ -147,17 +112,19 @@ jobs:
         id: sts
         uses: octo-sts/action@v1.1.1
         with:
-          scope: ${{ env.TEST_REPOSITORY }}
+          scope: ${{ vars.LIVE_TEST_REPOSITORY }}
           identity: actions-lock-app
       # Has no dependencies, so nothing is installed.
       - name: Test
         env:
+          LIVE_TEST_APP: ${{ vars.LIVE_TEST_APP }}
+          LIVE_TEST_REPOSITORY: ${{ vars.LIVE_TEST_REPOSITORY }}
           TEST_REPOSITORY_TOKEN: ${{ steps.sts.outputs.token }}
         run: node live-test/run.ts
 
   result:
     name: Live Test
-    needs: [settings, build, deploy, test]
+    needs: [build, deploy, test]
     # Also when a job before it failed: GitHub counts a skipped required check as passed.
     if: always()
     runs-on: ubuntu-24.04-firewall
@@ -166,7 +133,7 @@ jobs:
     # is deployed, so there's no environment and no record.
     environment:
       name: ${{ github.event_name == 'merge_group' && 'live-test' || '' }}
-      url: ${{ needs.settings.outputs.domain && format('https://{0}', needs.settings.outputs.domain) || '' }}
+      url: ${{ vars.LIVE_TEST_DOMAIN && format('https://{0}', vars.LIVE_TEST_DOMAIN) || '' }}
     permissions:
       contents: read # Let the egress firewall read its policy
     steps:
