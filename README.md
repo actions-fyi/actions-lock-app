@@ -96,15 +96,20 @@ The test app is a GitHub App and a Worker of its own, so a test never touches th
 
 The workflow only replaces the code, with a token that may edit nothing but the test Worker. It can't create anything. The Worker, its queues, triggers, address, limits and bindings come from a build on Cloudflare, like those of the live app, with these settings:
 
-| Setting           | Value                                  |
-| ----------------- | -------------------------------------- |
-| Worker name       | `actions-lock-app-test`                |
-| Production branch | The branch whose settings should apply |
-| Build command     | `npx cf build --mode live-test`        |
-| Deploy command    | `npx cf deploy --prebuilt --force`     |
-| Preview builds    | Off                                    |
+| Setting        | Value                              |
+| -------------- | ---------------------------------- |
+| Project name   | `actions-lock-app-test`            |
+| Build command  | see below                          |
+| Deploy command | `npx cf deploy --prebuilt --force` |
+| Preview builds | Off                                |
 
-Disconnect the repository from the test Worker after the build, or a later push could replace the version that a live test is running on. Connect it again, with the pull request's branch, when a change adds a binding or changes one of these settings. Until then, the live test fails if a binding is missing, and otherwise runs with the old settings. A build that is connected to the wrong one of the two Workers fails before it deploys anything.
+Cloudflare starts a new project on `main`, so the build command switches to the branch whose settings should apply:
+
+```sh
+git fetch origin <branch> && git checkout FETCH_HEAD && npx cf build --mode live-test
+```
+
+Disconnect the repository from the test Worker after the build, or a later push could replace the version that a live test is running on. Connect it again, with the pull request's branch in the command, when a change adds a binding or changes one of these settings. Until then, the live test fails if a binding is missing, and otherwise runs with the old settings. A build that is connected to the wrong one of the two Workers fails before it deploys anything.
 
 The test Worker needs the same three secrets as the live app, with the values of the test GitHub App.
 
