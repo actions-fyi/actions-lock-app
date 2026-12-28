@@ -273,3 +273,91 @@ describe('a fix', () => {
     expect(github.checkRuns).toMatchObject([{ status: 'in_progress' }]);
   });
 });
+
+describe('a commit with several checks', () => {
+  const correct = { head: { [WORKFLOW]: RUN_ONLY, [LOCKFILE]: LOCK }, main: { [LOCKFILE]: LOCK } };
+  const { pullNumber: _, ...pushJob } = pullRequestJob;
+
+  /** A run that an earlier job left on the commit. */
+  function earlier(fields: Partial<FakeCheckRun> = {}): FakeCheckRun {
+    return {
+      id: 1,
+      status: 'completed',
+      conclusion: 'failure',
+      external_id: 'push',
+      head_sha: pullRequestJob.headSha,
+      ...fields,
+    };
+  }
+
+  /** Runs a job on a commit that has runs already, and returns the jobs it queues. */
+  async function recheck(
+    runs: readonly FakeCheckRun[],
+    options: ConstructorParameters<typeof FakeGitHub>[0] = {},
+    job: Job = pullRequestJob,
+  ): Promise<{ readonly jobs: readonly Job[]; readonly own: FakeCheckRun | undefined }> {
+    const github = new FakeGitHub({ ...correct, changed: [WORKFLOW], ...options });
+    github.checkRuns.push(...runs);
+    const send = vi.spyOn(env.JOBS, 'send').mockResolvedValue({} as QueueSendResponse);
+    send.mockClear();
+    expect(await run(github, { job })).toBe('done');
+    return { jobs: send.mock.calls.map(([queued]) => queued), own: github.checkRuns.at(-1) };
+  }
+
+  it('runs a failed check for another subject again after it passed', async () => {
+    const { jobs, own } = await recheck([earlier()]);
+    expect(own).toMatchObject({ conclusion: 'success', external_id: 'pull/5' });
+    expect(jobs).toEqual([pushJob]);
+  });
+
+  it('runs the check of a merge queue again', async () => {
+    const { jobs } = await recheck([earlier({ external_id: 'queue/release/1' })]);
+    expect(jobs).toEqual([{ ...pushJob, queuedFor: 'release/1' }]);
+  });
+
+  it('runs a check again that started first and has not ended', async () => {
+    const { conclusion: _conclusion, ...open } = earlier({ status: 'in_progress' });
+    expect((await recheck([open])).jobs).toEqual([pushJob]);
+  });
+
+  it.each<[string, readonly FakeCheckRun[]]>([
+    ['passed', [earlier({ conclusion: 'success' })]],
+    ['was neutral', [earlier({ conclusion: 'neutral' })]],
+    ['is its own earlier one', [earlier({ external_id: 'pull/5' })]],
+    ['has an unknown subject', [earlier({ external_id: 'something else' })]],
+    ['passed after it had failed', [earlier(), earlier({ id: 2, conclusion: 'success' })]],
+  ])('leaves a check alone that %s', async (_name, runs) => {
+    expect((await recheck(runs)).jobs).toEqual([]);
+  });
+
+  it('leaves the other checks alone when it fails itself', async () => {
+    const { jobs, own } = await recheck([earlier()], {
+      head: { [WORKFLOW]: RUN_ONLY, [LOCKFILE]: EMPTY_LOCK },
+      main: { [LOCKFILE]: LOCK, [CONFIG]: 'mode: report' },
+    });
+    expect(own?.conclusion).toBe('failure');
+    expect(jobs).toEqual([]);
+  });
+
+  it.each([
+    ['an open pull request', {}, [pullRequestJob]],
+    ['a closed pull request', { pull: { state: 'closed' } }, []],
+    ['a pull request with a newer commit', { pullHead: { sha: 'c'.repeat(40) } }, []],
+  ])('follows the failed check of %s', async (_name, options, expected) => {
+    const { jobs, own } = await recheck([earlier({ external_id: 'pull/5' })], options, pushJob);
+    expect(own).toMatchObject({ conclusion: 'success', external_id: 'push' });
+    expect(jobs).toEqual(expected);
+  });
+
+  it('fails when the commit has more failed checks than it can run again', async () => {
+    const runs = Array.from({ length: 11 }, (_value, index) =>
+      earlier({ id: index + 1, external_id: `queue/branch-${index}` }),
+    );
+    const { jobs, own } = await recheck(runs);
+    expect(own).toMatchObject({
+      conclusion: 'failure',
+      output: { title: 'This commit has too many checks' },
+    });
+    expect(jobs).toEqual([]);
+  });
+});
