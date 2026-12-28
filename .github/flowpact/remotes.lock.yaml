@@ -25,6 +25,30 @@ remotes:
         issues: write
         id-token: write
         actions: read
+  actions-fyi/shared-workflows/.github/workflows/_cloudflare-test-deploy.yml@v17.1.0:
+    sha: 8019e074fd7d8a3e935e272a23d02c806659e903
+    kind: workflow
+    inputs:
+      worker:
+        type: string
+        required: true
+      artifact:
+        type: string
+        required: true
+      version-url:
+        type: string
+        required: true
+      environment:
+        type: string
+        required: true
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID:
+        required: true
+      CF_ACCESS_CLIENT_ID: {}
+      CF_ACCESS_CLIENT_SECRET: {}
+    jobPermissions:
+      deploy:
+        id-token: write
   actions-fyi/shared-workflows/.github/workflows/_cloudflare.yml@v17.0.0:
     sha: d830d4a643a21b5cd858732c7667bb7477c93c00
     kind: workflow
