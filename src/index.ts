@@ -23,7 +23,9 @@ async function handle(message: Message<Job>, hasFailed: boolean, env: AppEnv): P
     if (!hasSecrets(env)) {
       throw new Error('The secrets are not set');
     }
-    const outcome = await (hasFailed ? giveUp(job, env) : runJob(job, env));
+    const outcome = await (hasFailed
+      ? giveUp(job, env)
+      : runJob(job, env, (other) => env.JOBS.send(other)));
     console.log({ ...about, ...outcome, milliseconds: Date.now() - start });
     message.ack();
   } catch (error) {
