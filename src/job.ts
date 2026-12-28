@@ -11,11 +11,15 @@ export interface Job {
   readonly pullNumber?: number;
   /** The branch that a merge queue wants to add the commit to. */
   readonly queuedFor?: string;
+  /** How often the job has waited for another check of its commit. */
+  readonly waits?: number;
 }
 
 const PULL_PREFIX = 'pull/';
 const QUEUE_PREFIX = 'queue/';
 const PUSH = 'push';
+/** Ends the subject of a run that passed but shows another check's result. No branch name holds a colon. */
+const HELD_MARK = ':held';
 
 type Subject = Pick<Job, 'pullNumber' | 'queuedFor'>;
 
@@ -27,8 +31,20 @@ export function subjectOf({ pullNumber, queuedFor }: Subject): string {
   return pullNumber === undefined ? PUSH : `${PULL_PREFIX}${pullNumber}`;
 }
 
+/** The subject as a check run keeps it when the run shows another check's result instead of its own. */
+export function heldSubject(subject: string): string {
+  return `${subject}${HELD_MARK}`;
+}
+
+/** Splits what a check run keeps into the subject and whether {@link heldSubject} wrote it. */
+export function readSubject(text: string): { readonly subject: string; readonly isHeld: boolean } {
+  const isHeld = text.endsWith(HELD_MARK);
+  return { subject: isHeld ? text.slice(0, -HELD_MARK.length) : text, isHeld };
+}
+
 /** Reads {@link subjectOf} back. Undefined when the text is something else. */
-export function parseSubject(text: string): Subject | undefined {
+export function parseSubject(marked: string): Subject | undefined {
+  const { subject: text } = readSubject(marked);
   if (text === PUSH) {
     return {};
   }

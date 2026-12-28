@@ -2,6 +2,7 @@ import { LOCKFILE_PATH, type Finding, type LockResult } from '@actions-fyi/actio
 import { createTwoFilesPatch } from 'diff';
 import type { FixCommit } from './fix.ts';
 import { codeBlock, escapeMarkdown } from './markdown.ts';
+import type { OtherChecks } from './other-checks.ts';
 
 export interface Annotation {
   readonly path: string;
@@ -120,6 +121,59 @@ export function fixed({ sha, html_url: url }: FixCommit): CheckResult {
 export function uncommitted(result: CheckResult, reason: string): CheckResult {
   const sentence = `The app didn’t commit this itself, because ${escapeMarkdown(reason.slice(0, MAX_REASON_LENGTH))}.`;
   return { ...result, summary: `${sentence}\n\n${result.summary}` };
+}
+
+function describeSubject({
+  pullNumber,
+  queuedFor,
+}: Extract<OtherChecks, { kind: 'failed' }>['subject']): string {
+  if (queuedFor !== undefined) {
+    return `the merge queue of ${escapeMarkdown(queuedFor)}`;
+  }
+  return pullNumber === undefined
+    ? 'the push to the default branch'
+    : `pull request #${pullNumber}`;
+}
+
+const HELD_TEXTS = {
+  failed: {
+    title: 'Another check of this commit failed',
+    reason: '',
+    advice:
+      'This result follows that check once it passes. If its pull request is closed instead, press Re-run here.',
+  },
+  unfinished: {
+    title: 'Waiting for another check of this commit',
+    reason: 'another check of the same commit is still running',
+    advice: 'This result follows once the other check has ended. If it stays, press Re-run.',
+  },
+  unknown: {
+    title: 'This commit has too many checks',
+    reason: 'the commit has more checks than the app reads',
+    advice: 'The app can’t tell whether all of them passed. Push a new commit to start again.',
+  },
+} as const;
+
+/**
+ * The end of a check that passed while another check of the same commit did
+ * not. GitHub shows one result per commit, which must not be better than the
+ * worst of them.
+ */
+export function held(
+  result: CheckResult,
+  others: Exclude<OtherChecks, { kind: 'clear' }>,
+): CheckResult {
+  const { title, advice, reason } = HELD_TEXTS[others.kind];
+  const cause =
+    others.kind === 'failed'
+      ? `the check for ${describeSubject(others.subject)} failed on the same commit`
+      : reason;
+  const summary = [
+    `This check passed, but ${cause}, and GitHub shows one result per commit. ${advice}`,
+    `**Result of this check:** ${result.title}`,
+    result.summary,
+  ].join('\n\n');
+  return { ...result, conclusion: 'failure', title, summary: summary.slice(0, MAX_FIELD_LENGTH) };
 }
 
 /** A failure with a reason that may hold text from the repository. */

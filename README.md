@@ -16,7 +16,7 @@ The check **Actions Lockfile** appears on every pull request, in merge queues, a
 
 On a pull request, the check only covers what the pull request changes: the actions it adds or updates, and the lockfile entries it touches. Problems from before are listed, but don't fail the check, even in a workflow that the pull request edits. Entries that stay the same aren't looked up on GitHub again. The check of the default branch covers everything. In a merge queue, the check works like on a pull request, but never commits.
 
-GitHub keeps one result per commit. When the same commit is checked for several pull requests, for a push or for a merge queue, the check shows the worst of these results: after one of them passes, the app runs those that failed again, so that a failure stays the newest result. A failure in one pull request can therefore hold back another one with the same commit. A closed pull request doesn't count.
+GitHub keeps one result per commit. When the same commit is checked for several pull requests, for a push or for a merge queue, the check shows the worst of these results: a check that passes doesn't say so while another one failed or is still running, and names that one instead. A failure in one pull request can therefore hold back another one with the same commit. A closed pull request doesn't count.
 
 If GitHub doesn't answer, the app tries again up to three times over about 36 minutes. After that the check fails and asks for a re-run.
 

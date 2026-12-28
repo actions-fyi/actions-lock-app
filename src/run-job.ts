@@ -3,9 +3,10 @@ import { checkLockfile, readConfig } from './check.ts';
 import { ConfigError } from './config.ts';
 import { commitLockfile } from './fix.ts';
 import { RepositoryClient } from './github.ts';
-import type { Job } from './job.ts';
-import { findRechecks } from './recheck.ts';
-import { failure, fixed, uncommitted, type CheckResult } from './report.ts';
+import { heldSubject, subjectOf, type Job } from './job.ts';
+import { readOtherChecks, type OtherChecks } from './other-checks.ts';
+import { failure, fixed, held, uncommitted, type CheckResult } from './report.ts';
+import { RETRY_DELAYS } from './settings.ts';
 
 type Credentials = Parameters<typeof RepositoryClient.connect>[1];
 
@@ -14,18 +15,18 @@ export interface JobOutcome {
   readonly requests: number;
   /** The fix commit, or why there is none. */
   readonly fix?: string;
-  /** How many other checks of the commit run again. */
-  readonly rechecks?: number;
+  /** Why the check shows another check's result instead of its own. */
+  readonly held?: string;
 }
 
-/** Puts a job into the queue. */
-export type Enqueue = (job: Job) => Promise<unknown>;
+/** Puts a job into the queue, to start after a number of seconds. */
+export type Enqueue = (job: Job, delaySeconds: number) => Promise<unknown>;
 
 /**
- * Ends the check. After a result that passes, the commit's other checks that
- * did not pass run again, so that theirs stays the newest result.
+ * Ends the check. A result that passes is only shown when no other check of
+ * the commit failed or is still running; otherwise the run is held.
  *
- * @returns How many checks run again.
+ * @returns Why the run is held. Undefined when it shows its own result.
  */
 async function finish(
   client: RepositoryClient,
@@ -33,25 +34,32 @@ async function finish(
   checkRun: CheckRunId,
   result: CheckResult,
   enqueue: Enqueue,
-): Promise<number> {
-  await completeCheckRun(client, checkRun, result);
+): Promise<OtherChecks['kind'] | undefined> {
   if (result.conclusion === 'failure') {
-    return 0;
+    await completeCheckRun(client, checkRun, result);
+    return undefined;
   }
-  const rechecks = await findRechecks(client, job, checkRun);
-  if (!rechecks) {
-    await completeCheckRun(
-      client,
-      checkRun,
-      failure(
-        'This commit has too many checks',
-        'The app can’t tell whether all of them passed. Push a new commit to start again.',
-      ),
-    );
-    return 0;
+  const hold = async (
+    others: Exclude<OtherChecks, { kind: 'clear' }>,
+  ): Promise<typeof others.kind> => {
+    await completeCheckRun(client, checkRun, held(result, others), heldSubject(subjectOf(job)));
+    // Two checks that wait for each other would both stay held. The one that
+    // started last looks again, a limited number of times.
+    const delay = RETRY_DELAYS[job.waits ?? 0];
+    if (others.kind === 'unfinished' && others.startedFirst && delay !== undefined) {
+      await enqueue({ ...job, waits: (job.waits ?? 0) + 1 }, delay);
+    }
+    return others.kind;
+  };
+  const before = await readOtherChecks(client, job, checkRun);
+  if (before.kind !== 'clear') {
+    return await hold(before);
   }
-  await Promise.all(rechecks.map(enqueue));
-  return rechecks.length;
+  await completeCheckRun(client, checkRun, result);
+  // A check that failed in the meantime may have ended first. One that is
+  // running now started later and ends later, so its result will be the newest.
+  const after = await readOtherChecks(client, job, checkRun);
+  return after.kind === 'failed' || after.kind === 'unknown' ? await hold(after) : undefined;
 }
 
 /** Runs a job. Running it again does no harm. */
@@ -70,17 +78,21 @@ export async function runJob(
   if (lockfile === undefined || config instanceof ConfigError || config.mode !== 'fix') {
     const isExplained = obstacle !== undefined && !(config instanceof ConfigError);
     const shown = isExplained && config.mode === 'fix' ? uncommitted(result, obstacle) : result;
-    const rechecks = await finish(client, job, checkRun, shown, enqueue);
-    return { outcome: result.conclusion, rechecks, requests: client.requests };
+    const reason = await finish(client, job, checkRun, shown, enqueue);
+    return {
+      outcome: result.conclusion,
+      ...(reason && { held: reason }),
+      requests: client.requests,
+    };
   }
   const fix = await commitLockfile(client, job, lockfile);
   const isFixed = typeof fix !== 'string';
   const shown = isFixed ? fixed(fix) : uncommitted(result, fix);
-  const rechecks = await finish(client, job, checkRun, shown, enqueue);
+  const reason = await finish(client, job, checkRun, shown, enqueue);
   return {
     outcome: isFixed ? 'fixed' : result.conclusion,
     fix: isFixed ? fix.sha : fix,
-    rechecks,
+    ...(reason && { held: reason }),
     requests: client.requests,
   };
 }
