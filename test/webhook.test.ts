@@ -50,8 +50,10 @@ async function deliver({
   return { status: response.status, jobs: send.mock.calls.map(([sent]) => sent) };
 }
 
-function pullRequest(action: string, changes = {}): Delivery {
-  const payload = { ...common, action, changes, pull_request: { number: 5, head: { sha: SHA } } };
+function pullRequest(action: string, changes = {}, minutesAgo = 0): Delivery {
+  const updatedAt = new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  const pull = { number: 5, head: { sha: SHA }, updated_at: updatedAt };
+  const payload = { ...common, action, changes, pull_request: pull };
   return { event: 'pull_request', payload };
 }
 
@@ -71,6 +73,11 @@ const WORKFLOW = '.github/workflows/ci.yml';
 describe('a webhook', () => {
   it.each([
     ['an opened pull request', pullRequest('opened'), { ...job, pullNumber: 5 }],
+    [
+      'a webhook that was sent again later',
+      pullRequest('opened', {}, 10),
+      { ...job, pullNumber: 5, isLate: true },
+    ],
     ['new commits', pullRequest('synchronize'), { ...job, pullNumber: 5 }],
     ['another target branch', pullRequest('edited', { base: {} }), { ...job, pullNumber: 5 }],
     ['a push that changes a workflow', push(WORKFLOW), job],

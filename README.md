@@ -60,6 +60,8 @@ One Cloudflare Worker receives the webhooks, checks their signature and puts a j
 
 At most 10 jobs run at once. A job that has to wait, for example for GitHub's rate limit, goes back into the queue with a delay, so nothing runs in the meantime. Cloudflare's [rate limiter](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) counts the jobs of each installation. It's approximate and counts separately in each Cloudflare location. The limits are in `cloudflare.config.ts`.
 
+GitHub sends each webhook only once, even if the app doesn't answer. Every 10 minutes, the Worker therefore looks through GitHub's list of the last three days and has the webhooks that never arrived sent again, up to five times over about a day and a half. If a webhook still fails after that, the logs name it, without its content. After an outage, at most 60 are sent again per run, the newest first. If the list is very long, a run only reads the newest 5,000 entries. A pull request webhook that arrives late is only checked while the pull request is open and still at that commit.
+
 Each job gets a token for its one repository, which can read its files and write checks, but can't change files. Only when there is something to commit, the job gets a second token, which it only uses to write the lockfile.
 
 ## Development

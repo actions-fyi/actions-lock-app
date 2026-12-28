@@ -682,7 +682,7 @@ describe('a job that has to wait', () => {
     ]);
   });
 
-  it.each([{ postponed: 1 }, { rateLimited: 1 }])(
+  it.each([{ postponed: 1 }, { rateLimited: 1 }, { isLate: true }])(
     'is skipped when a newer commit came in the meantime (%o)',
     async (fields) => {
       const github = new FakeGitHub({ ...correct, ...newer });

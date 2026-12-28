@@ -16,9 +16,30 @@ const PERMISSIONS = { checks: 'write', contents: 'read', pull_requests: 'read' }
  */
 const WRITE_PERMISSIONS = { single_file: 'write', workflows: 'write' } as const;
 
-type Credentials = Pick<Secrets, 'GITHUB_APP_ID' | 'GITHUB_PRIVATE_KEY'>;
+export type Credentials = Pick<Secrets, 'GITHUB_APP_ID' | 'GITHUB_PRIVATE_KEY'>;
+
+type AppAuth = ReturnType<typeof createAppAuth>;
 
 type GetToken = (permissions: typeof PERMISSIONS | typeof WRITE_PERMISSIONS) => Promise<string>;
+
+function createAuth({ GITHUB_APP_ID, GITHUB_PRIVATE_KEY }: Credentials): AppAuth {
+  return createAppAuth({
+    appId: GITHUB_APP_ID,
+    // GitHub's download is in PKCS#1, but Octokit's authentication only takes PKCS#8.
+    privateKey: createPrivateKey(GITHUB_PRIVATE_KEY)
+      .export({ type: 'pkcs8', format: 'pem' })
+      .toString(),
+  });
+}
+
+/**
+ * Connects as the app itself, which can manage its webhook but reach no
+ * repository. The token is valid for 10 minutes.
+ */
+export async function connectApp(credentials: Credentials): Promise<Octokit> {
+  const { token } = await createAuth(credentials)({ type: 'app' });
+  return new Octokit({ auth: token, userAgent: APP_NAME });
+}
 
 /** GitHub as one job sees it: one repository, and a limited number of requests. */
 export class RepositoryClient {
@@ -49,13 +70,7 @@ export class RepositoryClient {
 
   /** Gets a token that can reach nothing but the job's repository. */
   static async connect(job: Job, credentials: Credentials): Promise<RepositoryClient> {
-    const auth = createAppAuth({
-      appId: credentials.GITHUB_APP_ID,
-      // GitHub's download is in PKCS#1, but Octokit's authentication only takes PKCS#8.
-      privateKey: createPrivateKey(credentials.GITHUB_PRIVATE_KEY)
-        .export({ type: 'pkcs8', format: 'pem' })
-        .toString(),
-    });
+    const auth = createAuth(credentials);
     const getToken: GetToken = async (permissions) => {
       try {
         const { token } = await auth({

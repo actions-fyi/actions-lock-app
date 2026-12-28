@@ -18,7 +18,11 @@ interface PullRequestPayload extends Payload {
   readonly action: string;
   /** What an edit changed. It has a base when the target branch is another one. */
   readonly changes?: { readonly base?: unknown };
-  readonly pull_request: { readonly number: number; readonly head: { readonly sha: string } };
+  readonly pull_request: {
+    readonly number: number;
+    readonly head: { readonly sha: string };
+    readonly updated_at: string;
+  };
 }
 
 interface PushPayload extends Payload {
@@ -44,6 +48,8 @@ type Target = Omit<Job, 'installationId' | 'repository'>;
 const MAX_BODY_BYTES = 25 * 1024 * 1024;
 /** GitHub lists no more commits than this in a push. */
 const MAX_LISTED_COMMITS = 2048;
+/** Webhooks that arrive later than this, in milliseconds, were most likely sent again. */
+const LATE = 5 * 60 * 1000;
 const SIGNATURE = /^sha256=[\da-f]{64}$/;
 /**
  * The temporary branches of merge queues, with the branch they merge into.
@@ -55,11 +61,15 @@ const PULL_REQUEST_ACTIONS: readonly string[] = ['opened', 'reopened', 'synchron
 function pullRequestTarget({
   action,
   changes,
-  pull_request: { number, head },
+  pull_request: { number, head, updated_at: updatedAt },
 }: PullRequestPayload): Target | undefined {
   // A new target branch changes what the pull request changes.
   return PULL_REQUEST_ACTIONS.includes(action) || (action === 'edited' && changes?.base)
-    ? { headSha: head.sha, pullNumber: number }
+    ? {
+        headSha: head.sha,
+        pullNumber: number,
+        ...(Date.now() - Date.parse(updatedAt) > LATE && { isLate: true }),
+      }
     : undefined;
 }
 
@@ -100,6 +110,23 @@ function targetOf(event: string | null, payload: Payload): Target | undefined {
       return checkRunTarget(payload as CheckRunPayload);
     default:
       return undefined;
+  }
+}
+
+/**
+ * Whether a delivery of this kind can ask for a job. GitHub's list of
+ * deliveries has no payloads, so some that turn out to need none pass too.
+ */
+export function canAskForJob(event: string, action: string | null): boolean {
+  switch (event) {
+    case 'pull_request':
+      return action === 'edited' || PULL_REQUEST_ACTIONS.includes(action ?? '');
+    case 'push':
+      return true;
+    case 'check_run':
+      return action === 'rerequested';
+    default:
+      return false;
   }
 }
 

@@ -93,9 +93,10 @@ async function cancel(client: RepositoryClient, job: Job, reason: string): Promi
 }
 
 async function check(client: RepositoryClient, job: Job, enqueue: Enqueue): Promise<JobOutcome> {
-  // While a job was put off, a newer commit may have made it pointless.
   const wasPutOff = job.postponed !== undefined || job.rateLimited !== undefined;
-  if (wasPutOff && !(await isCurrent(client, job, job.headSha))) {
+  // In the meantime, a newer commit may have made the job pointless. Other jobs
+  // don't ask, as GitHub may not know a new commit everywhere yet.
+  if ((wasPutOff || job.isLate) && !(await isCurrent(client, job, job.headSha))) {
     await cancel(
       client,
       job,
