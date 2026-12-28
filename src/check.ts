@@ -11,7 +11,7 @@ import { CommitFiles, UnreadableFileError } from './commit-files.ts';
 import { ConfigError, parseConfig, type Config } from './config.ts';
 import type { RepositoryClient } from './github.ts';
 import type { Job } from './job.ts';
-import { affectsLockfile, CONFIG_PATH, isWorkflow, WORKFLOWS_DIRECTORY } from './paths.ts';
+import { affectsLockfile, isWorkflow, WORKFLOWS_DIRECTORY } from './paths.ts';
 import { failure, neutral, reportOf, success, type CheckResult } from './report.ts';
 
 /** GitHub left questions open that a later attempt may answer. */
@@ -34,9 +34,12 @@ const MAX_PAGES = 30;
 const MAX_COMPARED_FILES = 300;
 
 /** Reads the config of the default branch, so that a pull request can't relax it. */
-export async function readConfig(client: RepositoryClient): Promise<Config | ConfigError> {
+export async function readConfig(
+  client: RepositoryClient,
+  path: string,
+): Promise<Config | ConfigError> {
   try {
-    return parseConfig(await new CommitFiles(client, 'HEAD').read(CONFIG_PATH));
+    return parseConfig(await new CommitFiles(client, 'HEAD').read(path), path);
   } catch (error) {
     if (error instanceof ConfigError) {
       return error;

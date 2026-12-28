@@ -138,3 +138,13 @@ describe('a webhook', () => {
     },
   );
 });
+
+describe('the version', () => {
+  it('is the one that answers', async () => {
+    const request = new Request<unknown, IncomingRequestCfProperties>(
+      'https://example.com/version',
+    );
+    const response = await worker.fetch(request, env);
+    expect(await response.text()).toBe(env.VERSION.id);
+  });
+});

@@ -10,6 +10,8 @@ import { receiveWebhook } from './webhook.ts';
 type AppEnv = Env & Partial<Secrets>;
 
 const WEBHOOK_PATH = '/webhook';
+/** Names the version that answers, for the live test. */
+const VERSION_PATH = '/version';
 
 /** Logs name the job and how it went, never what a repository contains. */
 async function handle(message: Message<Job>, hasFailed: boolean, env: AppEnv): Promise<void> {
@@ -69,7 +71,11 @@ async function handle(message: Message<Job>, hasFailed: boolean, env: AppEnv): P
 
 export default {
   async fetch(request, env): Promise<Response> {
-    if (new URL(request.url).pathname !== WEBHOOK_PATH) {
+    const { pathname } = new URL(request.url);
+    if (pathname === VERSION_PATH) {
+      return new Response(env.VERSION.id, { headers: { 'cache-control': 'no-store' } });
+    }
+    if (pathname !== WEBHOOK_PATH) {
       return new Response('Not found', { status: 404 });
     }
     return request.method === 'POST'

@@ -3,9 +3,6 @@ import * as entrypoint from './src/index.ts' with { type: 'cf-worker' };
 import type { Job } from './src/job.ts';
 
 // This file can't import values from src: the development server then refuses to serve those files.
-const JOB_QUEUE = 'actions-lock-jobs';
-/** Gets the jobs whose attempts all failed, so that their check can be ended. */
-const FAILED_JOB_QUEUE = 'actions-lock-failed-jobs';
 const MAX_RETRIES = 3;
 /**
  * The jobs that run at once, for all installations together. A job takes about
@@ -22,46 +19,119 @@ const JOBS_PER_MINUTE = 30;
 /** How often lost webhooks are looked for. RESEND_INTERVAL in src/settings.ts has to match. */
 const RESEND_SCHEDULE = '*/10 * * * *';
 
-export default defineConfig({
-  worker: {
-    name: 'actions-lock-app',
+/**
+ * What the app and its test app must not share. The names only have to be unique
+ * in one Cloudflare account, so they fit every account.
+ */
+interface Deployment {
+  readonly name: string;
+  readonly jobQueue: string;
+  /** Gets the jobs whose attempts all failed, so that their check can be ended. */
+  readonly failedJobQueue: string;
+  /** Any number that nothing else in the Cloudflare account uses. */
+  readonly limitNamespace: string;
+  /** The file in each repository that holds its settings for the app. */
+  readonly configPath: string;
+}
+
+const LIVE: Deployment = {
+  name: 'actions-lock-app',
+  jobQueue: 'actions-lock-jobs',
+  failedJobQueue: 'actions-lock-failed-jobs',
+  limitNamespace: '6417192',
+  configPath: '.github/actions-lock.yml',
+};
+
+/** The app that the live test deploys before each merge. The README describes it. */
+const TEST: Deployment = {
+  name: 'actions-lock-app-test',
+  jobQueue: 'actions-lock-test-jobs',
+  failedJobQueue: 'actions-lock-test-failed-jobs',
+  limitNamespace: '6417193',
+  configPath: '.github/actions-lock-test.yml',
+};
+
+/** The mode of `cf build` and `cf deploy` that selects the test app. Vitest's own is `test`. */
+const TEST_MODE = 'live-test';
+
+/** The value of APP_DOMAIN for an address that Cloudflare chooses. */
+const NO_DOMAIN = 'workers.dev';
+
+/**
+ * Reads the app's own domain from the build variable APP_DOMAIN. With one, the
+ * Worker has no address on workers.dev.
+ */
+function readDomains(): string[] {
+  const { APP_DOMAIN: domain, WORKERS_CI: isCloudflareBuild } = process.env;
+  if (!domain && isCloudflareBuild) {
+    // Going on would take the address away from an app that is in use.
+    throw new Error(
+      `The build variable APP_DOMAIN is missing. Set it to the app's domain, or to ${NO_DOMAIN}.`,
+    );
+  }
+  return domain && domain !== NO_DOMAIN ? [domain] : [];
+}
+
+function configure(deployment: Deployment) {
+  const { name, jobQueue, failedJobQueue, limitNamespace, configPath } = deployment;
+  return {
+    name,
     entrypoint,
     compatibilityDate: '2026-12-17',
-    // The only address: with a domain, the Worker gets none on workers.dev.
-    domains: ['lock.actions.fyi'],
+    domains: readDomains(),
     observability: {
       enabled: true,
       logs: { enabled: true },
       traces: { enabled: true, headSamplingRate: 0.05 },
     },
     env: {
-      JOBS: bindings.queue<Job>({ name: JOB_QUEUE }),
+      JOBS: bindings.queue<Job>({ name: jobQueue }),
       // Being bound also makes the deployment create the queue.
-      FAILED_JOBS: bindings.queue<Job>({ name: FAILED_JOB_QUEUE }),
-      FAILED_JOB_QUEUE: bindings.text(FAILED_JOB_QUEUE),
-      // Counts the jobs of each installation, roughly and per Cloudflare location. The
-      // namespace is any number that nothing else in the Cloudflare account uses.
+      FAILED_JOBS: bindings.queue<Job>({ name: failedJobQueue }),
+      FAILED_JOB_QUEUE: bindings.text(failedJobQueue),
+      // Counts the jobs of each installation, roughly and per Cloudflare location.
       INSTALLATION_LIMIT: bindings.rateLimit({
-        namespace: '6417192',
+        namespace: limitNamespace,
         simple: { limit: JOBS_PER_MINUTE, period: 60 },
       }),
+      CONFIG_PATH: bindings.text(configPath),
+      // Lets the live test see when a new version answers.
+      VERSION: bindings.versionMetadata(),
       // The secrets are in src/secrets.ts: declared here, they would block the first deployment.
     },
     triggers: [
       // One job at a time, so that each has the limits of an invocation to itself.
       triggers.queue({
-        name: JOB_QUEUE,
+        name: jobQueue,
         maxBatchSize: 1,
         maxConcurrency: MAX_CONCURRENT_JOBS,
         maxRetries: MAX_RETRIES,
-        deadLetterQueue: FAILED_JOB_QUEUE,
+        deadLetterQueue: failedJobQueue,
       }),
       triggers.queue({
-        name: FAILED_JOB_QUEUE,
+        name: failedJobQueue,
         maxBatchSize: 1,
         maxRetries: MAX_RETRIES,
       }),
       triggers.scheduled({ schedule: RESEND_SCHEDULE }),
     ],
-  },
+  };
+}
+
+/**
+ * Cloudflare's builds deploy to the Worker they are connected to, whatever name
+ * is configured here. So a build that is set up with the other one's command
+ * would replace the live app with the test app, or the reverse.
+ */
+function assertConnectedWorker({ name }: Deployment): void {
+  const connected = process.env['WRANGLER_CI_OVERRIDE_NAME'];
+  if (connected && connected !== name) {
+    throw new Error(`This build is for ${name}, but Cloudflare would deploy it to ${connected}.`);
+  }
+}
+
+export default defineConfig(({ mode }) => {
+  const deployment = mode === TEST_MODE ? TEST : LIVE;
+  assertConnectedWorker(deployment);
+  return { worker: configure(deployment) };
 });

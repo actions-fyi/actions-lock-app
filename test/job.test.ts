@@ -30,6 +30,8 @@ interface RunOptions {
   readonly overrides?: readonly HttpHandler[];
   /** Counts the jobs. There is always room when absent. */
   readonly limiter?: RateLimit;
+  /** Where the app looks for its settings. */
+  readonly configPath?: string;
 }
 
 const UNLIMITED: RateLimit = { limit: () => Promise.resolve({ success: true }) };
@@ -41,13 +43,19 @@ async function run(
     job = pullRequestJob,
     overrides = [],
     limiter = UNLIMITED,
+    configPath = CONFIG,
   }: RunOptions = {},
 ): Promise<'done' | 'retried'> {
   network.use(...overrides, ...github.handlers);
   const batch = createMessageBatch<Job>(queue, [
     { id: 'message', timestamp: new Date(), attempts: 1, body: job },
   ]);
-  await worker.queue(batch, { ...env, ...secrets, INSTALLATION_LIMIT: limiter });
+  await worker.queue(batch, {
+    ...env,
+    ...secrets,
+    INSTALLATION_LIMIT: limiter,
+    CONFIG_PATH: configPath as typeof env.CONFIG_PATH,
+  });
   const { explicitAcks } = await getQueueResult(batch, createExecutionContext());
   return explicitAcks.length ? 'done' : 'retried';
 }
@@ -157,6 +165,18 @@ describe('a job', () => {
 
   it('leaves no trace when the config turns the app off', async () => {
     expect(await check({ main: { [CONFIG]: 'mode: off' } })).toBeUndefined();
+  });
+
+  it('reads the config file that its deployment names', async () => {
+    const configPath = '.github/actions-lock-test.yml';
+    const github = new FakeGitHub({
+      main: { [CONFIG]: 'mode: off', [configPath]: 'mode: report' },
+    });
+    await run(github, { configPath });
+    expect(github.checkRuns).toHaveLength(1);
+    const other = new FakeGitHub({ main: { [configPath]: 'mode: off' } });
+    await run(other, { configPath });
+    expect(other.checkRuns).toEqual([]);
   });
 
   it('asks for a token that can only read one repository', async () => {

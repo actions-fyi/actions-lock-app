@@ -4,6 +4,7 @@ import { ConfigError, parseConfig } from '../src/config.ts';
 import { codeBlock, escapeMarkdown } from '../src/markdown.ts';
 import { reportOf } from '../src/report.ts';
 
+const CONFIG = '.github/actions-lock.yml';
 const WORKFLOW = '.github/workflows/ci.yml';
 
 function finding(fields: Partial<Finding> = {}): Finding {
@@ -53,12 +54,12 @@ describe('the config', () => {
       migrateLocalActions: false,
       ignoreLocalActions: false,
     };
-    expect(parseConfig(undefined)).toEqual({ mode: 'fix', lock });
-    expect(parseConfig('# nothing yet\n')).toEqual({ mode: 'fix', lock });
+    expect(parseConfig(undefined, CONFIG)).toEqual({ mode: 'fix', lock });
+    expect(parseConfig('# nothing yet\n', CONFIG)).toEqual({ mode: 'fix', lock });
   });
 
   it('changes what it names', () => {
-    expect(parseConfig('mode: report\nnarrow: false\nlocal-actions: warn')).toMatchObject({
+    expect(parseConfig('mode: report\nnarrow: false\nlocal-actions: warn', CONFIG)).toMatchObject({
       mode: 'report',
       lock: { narrow: false, ignoreLocalActions: true },
     });
@@ -72,6 +73,6 @@ describe('the config', () => {
     'mode: [',
     'mode: off\nmode: fix',
   ])('refuses %j', (text) => {
-    expect(() => parseConfig(text)).toThrow(ConfigError);
+    expect(() => parseConfig(text, CONFIG)).toThrow(ConfigError);
   });
 });

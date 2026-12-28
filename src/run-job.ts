@@ -10,6 +10,9 @@ import { RETRY_DELAYS } from './settings.ts';
 
 type Credentials = Parameters<typeof RepositoryClient.connect>[1];
 
+/** What a job needs from the Worker's environment. */
+type JobEnv = Credentials & Pick<Env, 'CONFIG_PATH'>;
+
 export interface JobOutcome {
   readonly outcome: string;
   readonly requests: number;
@@ -92,7 +95,12 @@ async function cancel(client: RepositoryClient, job: Job, reason: string): Promi
   }
 }
 
-async function check(client: RepositoryClient, job: Job, enqueue: Enqueue): Promise<JobOutcome> {
+async function check(
+  client: RepositoryClient,
+  job: Job,
+  configPath: string,
+  enqueue: Enqueue,
+): Promise<JobOutcome> {
   const wasPutOff = job.postponed !== undefined || job.rateLimited !== undefined;
   // In the meantime, a newer commit may have made the job pointless. Other jobs
   // don't ask, as GitHub may not know a new commit everywhere yet.
@@ -104,7 +112,7 @@ async function check(client: RepositoryClient, job: Job, enqueue: Enqueue): Prom
     );
     return { outcome: 'superseded', requests: client.requests };
   }
-  const config = await readConfig(client);
+  const config = await readConfig(client, configPath);
   if (isOff(config)) {
     if (wasPutOff) {
       await cancel(client, job, 'The app was turned off for this repository.');
@@ -140,12 +148,8 @@ async function check(client: RepositoryClient, job: Job, enqueue: Enqueue): Prom
  *
  * @throws {RateLimitError} when the job has to run again after a pause.
  */
-export async function runJob(
-  job: Job,
-  credentials: Credentials,
-  enqueue: Enqueue,
-): Promise<JobOutcome> {
-  return await withClient(job, credentials, (client) => check(client, job, enqueue));
+export async function runJob(job: Job, env: JobEnv, enqueue: Enqueue): Promise<JobOutcome> {
+  return await withClient(job, env, (client) => check(client, job, env.CONFIG_PATH, enqueue));
 }
 
 /**
@@ -155,9 +159,9 @@ export async function runJob(
  * @returns Whether the job is needed at all.
  * @throws {RateLimitError} when GitHub takes no requests at the moment.
  */
-export async function announce(job: Job, credentials: Credentials): Promise<boolean> {
-  return await withClient(job, credentials, async (client) => {
-    if (isOff(await readConfig(client))) {
+export async function announce(job: Job, env: JobEnv): Promise<boolean> {
+  return await withClient(job, env, async (client) => {
+    if (isOff(await readConfig(client, env.CONFIG_PATH))) {
       return false;
     }
     await openCheckRun(client, job, 'queued');
