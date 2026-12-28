@@ -88,6 +88,11 @@ describe('a webhook', () => {
       { ...job, queuedFor: 'release/v1' },
     ],
     ['a re-run for a push', checkRun('rerequested', 'push'), job],
+    [
+      'a re-run of a check that showed another one’s result',
+      checkRun('rerequested', 'pull/5:held'),
+      { ...job, pullNumber: 5 },
+    ],
   ])('queues a job for %s', async (_, delivery, expected) => {
     expect(await deliver(delivery)).toEqual({ status: 202, jobs: [expected] });
   });

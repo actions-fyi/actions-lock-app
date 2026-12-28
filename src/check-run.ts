@@ -68,14 +68,17 @@ export async function openCheckRun(client: RepositoryClient, job: Job): Promise<
   return created.data.id;
 }
 
+/** @param externalId Replaces what the run keeps as its subject. */
 export async function completeCheckRun(
   { octokit, repository }: RepositoryClient,
   id: CheckRunId,
   { conclusion, ...output }: CheckResult,
+  externalId?: string,
 ): Promise<void> {
   await octokit.request('PATCH /repos/{owner}/{repo}/check-runs/{check_run_id}', {
     ...repository,
     check_run_id: id,
+    ...(externalId !== undefined && { external_id: externalId }),
     status: 'completed',
     conclusion,
     output: { ...output, annotations: [...(output.annotations ?? [])] },

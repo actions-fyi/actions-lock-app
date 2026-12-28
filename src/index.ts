@@ -25,7 +25,7 @@ async function handle(message: Message<Job>, hasFailed: boolean, env: AppEnv): P
     }
     const outcome = await (hasFailed
       ? giveUp(job, env)
-      : runJob(job, env, (other) => env.JOBS.send(other)));
+      : runJob(job, env, (later, delaySeconds) => env.JOBS.send(later, { delaySeconds })));
     console.log({ ...about, ...outcome, milliseconds: Date.now() - start });
     message.ack();
   } catch (error) {
