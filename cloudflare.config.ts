@@ -101,6 +101,20 @@ function configure(deployment: Deployment) {
   };
 }
 
-export default defineConfig(({ mode }) => ({
-  worker: configure(mode === TEST_MODE ? TEST : LIVE),
-}));
+/**
+ * Cloudflare's builds deploy to the Worker they are connected to, whatever name
+ * is configured here. So a build that is set up with the other one's command
+ * would replace the live app with the test app, or the reverse.
+ */
+function assertConnectedWorker({ name }: Deployment): void {
+  const connected = process.env['WRANGLER_CI_OVERRIDE_NAME'];
+  if (connected && connected !== name) {
+    throw new Error(`This build is for ${name}, but Cloudflare would deploy it to ${connected}.`);
+  }
+}
+
+export default defineConfig(({ mode }) => {
+  const deployment = mode === TEST_MODE ? TEST : LIVE;
+  assertConnectedWorker(deployment);
+  return { worker: configure(deployment) };
+});

@@ -94,13 +94,19 @@ Not covered are merge queues, forks, the Re-run button, the limits, webhooks tha
 
 The test app is a GitHub App and a Worker of its own, so a test never touches the live app. `cloudflare.config.ts` gives it another name, address, limit and pair of queues when `cf` runs with `--mode live-test`. It's installed only in the test repository. The live app is installed there too, but `.github/actions-lock.yml` turns it off. The test app reads `.github/actions-lock-test.yml` instead.
 
-The workflow only replaces the code, with a token that may edit nothing but the test Worker. The queues, triggers, address, limits and bindings come from a deployment by hand, by someone who is signed in to Cloudflare:
+The workflow only replaces the code, with a token that may edit nothing but the test Worker. It can't create anything. The Worker, its queues, triggers, address, limits and bindings come from a build on Cloudflare, like those of the live app, with these settings:
 
-```sh
-pnpm exec cf deploy --mode live-test
-```
+| Setting           | Value                                  |
+| ----------------- | -------------------------------------- |
+| Worker name       | `actions-lock-app-test`                |
+| Production branch | The branch whose settings should apply |
+| Build command     | `npx cf build --mode live-test`        |
+| Deploy command    | `npx cf deploy --prebuilt --force`     |
+| Preview builds    | Off                                    |
 
-Run it again on the pull request's branch when a change adds a binding or changes one of these settings. Until then, the live test fails if a binding is missing, and otherwise runs with the old settings.
+Disconnect the repository from the test Worker after the build, or a later push could replace the version that a live test is running on. Connect it again, with the pull request's branch, when a change adds a binding or changes one of these settings. Until then, the live test fails if a binding is missing, and otherwise runs with the old settings. A build that is connected to the wrong one of the two Workers fails before it deploys anything.
+
+The test Worker needs the same three secrets as the live app, with the values of the test GitHub App.
 
 ## Deployment
 
