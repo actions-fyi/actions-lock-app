@@ -344,3 +344,86 @@ remotes:
       workflows:
         contents: read
         id-token: write
+  actions/checkout@v7.0.1:
+    sha: 3d3c42e5aac5ba805825da76410c181273ba90b1
+    kind: action
+    using: node24
+    inputs:
+      repository:
+        default: ${{ github.repository }}
+      ref: {}
+      token:
+        default: ${{ github.token }}
+      ssh-key: {}
+      ssh-known-hosts: {}
+      ssh-strict:
+        default: true
+      ssh-user:
+        default: git
+      persist-credentials:
+        default: true
+      path: {}
+      clean:
+        default: true
+      filter: {}
+      sparse-checkout: {}
+      sparse-checkout-cone-mode:
+        default: true
+      fetch-depth:
+        default: 1
+      fetch-tags:
+        default: false
+      show-progress:
+        default: true
+      lfs:
+        default: false
+      submodules:
+        default: false
+      set-safe-directory:
+        default: true
+      github-server-url: {}
+      allow-unsafe-pr-checkout:
+        default: false
+    outputs:
+      - ref
+      - commit
+  actions/setup-node@v7.2.0:
+    sha: 8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+    kind: action
+    using: node24
+    inputs:
+      node-version: {}
+      node-version-file: {}
+      architecture: {}
+      check-latest:
+        default: false
+      allow-alpha:
+        default: false
+      registry-url: {}
+      scope: {}
+      token:
+        default: ${{ github.server_url == 'https://github.com' && github.token || '' }}
+      cache: {}
+      package-manager-cache:
+        default: true
+      cache-dependency-path: {}
+      mirror: {}
+      mirror-token: {}
+    outputs:
+      - cache-hit
+      - cache-primary-key
+      - cache-matched-key
+      - node-version
+  octo-sts/action@v1.1.1:
+    sha: f603d3be9d8dd9871a265776e625a27b00effe05
+    kind: action
+    using: node24
+    inputs:
+      domain:
+        default: octo-sts.dev
+      scope:
+        required: true
+      identity:
+        required: true
+    outputs:
+      - token
