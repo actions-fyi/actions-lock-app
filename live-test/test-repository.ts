@@ -193,6 +193,17 @@ export class TestRepository {
    * @param filter `latest` gives the one that GitHub shows and that a rule would go by.
    */
   async listChecks(sha: string, filter: 'all' | 'latest'): Promise<readonly CheckRun[]> {
+    const runs = await this.#readChecks(sha, filter);
+    return runs.filter(({ app }) => app?.slug === this.#appSlug).toSorted((a, b) => b.id - a.id);
+  }
+
+  /** The other apps with a check of the same name, which hint at a wrong name for the test app. */
+  async listOtherApps(sha: string): Promise<readonly string[]> {
+    const slugs = (await this.#readChecks(sha, 'all')).flatMap(({ app }) => app?.slug ?? []);
+    return [...new Set(slugs)].filter((slug) => slug !== this.#appSlug);
+  }
+
+  async #readChecks(sha: string, filter: 'all' | 'latest'): Promise<readonly CheckRun[]> {
     const query = new URLSearchParams({
       check_name: CHECK_NAME,
       filter,
@@ -201,6 +212,6 @@ export class TestRepository {
     const { check_runs: runs } = await this.#read<{ readonly check_runs: readonly CheckRun[] }>(
       `/commits/${sha}/check-runs?${query}`,
     );
-    return runs.filter(({ app }) => app?.slug === this.#appSlug).toSorted((a, b) => b.id - a.id);
+    return runs;
   }
 }

@@ -25,8 +25,8 @@ remotes:
         issues: write
         id-token: write
         actions: read
-  actions-fyi/shared-workflows/.github/workflows/_cloudflare-test-deploy.yml@v17.1.0:
-    sha: 8019e074fd7d8a3e935e272a23d02c806659e903
+  actions-fyi/shared-workflows/.github/workflows/_cloudflare-test-deploy.yml@v17.2.0:
+    sha: 54e5ff90683c2f54a086989311e65a76fafffeb5
     kind: workflow
     inputs:
       worker:
@@ -37,7 +37,7 @@ remotes:
         required: true
       version-url:
         type: string
-        required: true
+        default: ''
       environment:
         type: string
         required: true
