@@ -8,5 +8,8 @@ export const RETRY_DELAYS: readonly number[] = [30, 5 * 60, 30 * 60];
 /** How often a job is put off for GitHub's rate limits before that counts as a failed attempt. */
 export const MAX_RATE_LIMITED = 10;
 
+/** The time between two searches for lost webhooks, in milliseconds. The config sets the schedule. */
+export const RESEND_INTERVAL = 10 * 60 * 1000;
+
 /** The requests one job may send to GitHub, far above what a normal one needs. */
 export const REQUEST_LIMIT = 500;

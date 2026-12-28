@@ -1,6 +1,7 @@
 import { delayAfterRateLimit, delayOverLimit } from './delays.ts';
 import { subjectOf, type Job } from './job.ts';
 import { RateLimitError } from './rate-limit.ts';
+import { resendLostDeliveries } from './resend.ts';
 import { announce, giveUp, runJob } from './run-job.ts';
 import { hasSecrets, type Secrets } from './secrets.ts';
 import { MAX_RATE_LIMITED, RETRY_DELAYS } from './settings.ts';
@@ -79,5 +80,13 @@ export default {
   async queue(batch, env): Promise<void> {
     const hasFailed = batch.queue === env.FAILED_JOB_QUEUE;
     await Promise.all(batch.messages.map((message) => handle(message, hasFailed, env)));
+  },
+
+  async scheduled({ scheduledTime }, env): Promise<void> {
+    if (!hasSecrets(env)) {
+      console.error({ outcome: 'error', error: 'The secrets are not set' });
+      return;
+    }
+    console.log({ outcome: 'resent', ...(await resendLostDeliveries(env, scheduledTime)) });
   },
 } satisfies ExportedHandler<AppEnv, Job>;

@@ -19,6 +19,8 @@ const MAX_CONCURRENT_JOBS = 10;
  * checks as waiting, at about 7 points each.
  */
 const JOBS_PER_MINUTE = 30;
+/** How often lost webhooks are looked for. RESEND_INTERVAL in src/settings.ts has to match. */
+const RESEND_SCHEDULE = '*/10 * * * *';
 
 export default defineConfig({
   worker: {
@@ -59,6 +61,7 @@ export default defineConfig({
         maxBatchSize: 1,
         maxRetries: MAX_RETRIES,
       }),
+      triggers.scheduled({ schedule: RESEND_SCHEDULE }),
     ],
   },
 });

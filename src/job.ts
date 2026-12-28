@@ -11,6 +11,8 @@ export interface Job {
   readonly pullNumber?: number;
   /** The branch that a merge queue wants to add the commit to. */
   readonly queuedFor?: string;
+  /** Whether its webhook only arrived long after the event, so that the commit may be outdated. */
+  readonly isLate?: boolean;
   /** How often the job has waited for another check of its commit. */
   readonly waits?: number;
   /** How often the job was put off because its installation had too many. */
