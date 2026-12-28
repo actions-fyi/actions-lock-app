@@ -96,13 +96,14 @@ The test app is a GitHub App and a Worker of its own, so a test never touches th
 
 The workflow finds them through these variables of the environment `live-test` of this repository on GitHub. Limit the environment to the branches `gh-readonly-queue/main/*`, so that only the merge queue can use it. Each live test in the queue is recorded there as a deployment, which succeeds only if the whole test has passed.
 
-| Variable                | Value                                                                                        |
-| ----------------------- | -------------------------------------------------------------------------------------------- |
-| `LIVE_TEST_REPOSITORY`  | The test repository, as `owner/name`                                                         |
-| `LIVE_TEST_APP`         | The test GitHub App's name in the address of its page, such as `actions-lock-test`           |
-| `LIVE_TEST_DOMAIN`      | The test Worker's address, without `https://`                                                |
-| `OPENBAO_ADDRESS`       | The OpenBao server that hands out the Cloudflare token. It's also the audience of the login. |
-| `CLOUDFLARE_ACCOUNT_ID` | The Cloudflare account of the test Worker                                                    |
+| Variable               | Value                                                                                        |
+| ---------------------- | -------------------------------------------------------------------------------------------- |
+| `LIVE_TEST_REPOSITORY` | The test repository, as `owner/name`                                                         |
+| `LIVE_TEST_APP`        | The test GitHub App's name in the address of its page, such as `actions-lock-test`           |
+| `LIVE_TEST_DOMAIN`     | The test Worker's address, without `https://`                                                |
+| `OPENBAO_ADDRESS`      | The OpenBao server that hands out the Cloudflare token. It's also the audience of the login. |
+
+The environment also needs the secret `CLOUDFLARE_ACCOUNT_ID`, the Cloudflare account of the test Worker.
 
 The workflow only replaces the code, with a token that may edit nothing but the test Worker. It can't create anything. The Worker, its queues, triggers, address, limits and bindings come from a build on Cloudflare, like those of the live app, with these settings:
 
