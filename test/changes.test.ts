@@ -222,9 +222,25 @@ describe('a problem from before the pull request', () => {
   it('is only shown when the pull request changes that workflow', async () => {
     const head = { ...base, [RELEASE]: `${base[RELEASE]}# A comment\n` };
     const { conclusion, title, summary, committed } = await check(base, head);
-    expect({ conclusion, committed }).toEqual({ conclusion: 'failure', committed: undefined });
-    expect(title).toBe('The lockfile needs an update');
-    expect(summary).toContain('before this pull request');
+    expect({ conclusion, committed }).toEqual({ conclusion: 'success', committed: undefined });
+    expect(title).toBe('No new problems, but older ones');
+    expect(summary).toContain('older than this pull request');
+  });
+
+  it('stays when the app locks a new action in the same workflow', async () => {
+    const broken = { [CI]: workflow('octo/tool@v1'), [LOCKFILE]: lockfile({ [CI]: {} }) };
+    const head = { ...broken, [CI]: workflow('octo/tool@v1', 'octo/other@v1.0.0') };
+    expect((await check(broken, head)).committed).toBe(lockfile({ [CI]: OTHER_1 }));
+  });
+
+  it('asks a branch from before the lockfile to catch up', async () => {
+    const old = { [CI]: workflow('octo/tool@v1') };
+    const head = { [CI]: workflow('octo/tool@v2.0.0') };
+    expect(await check(old, head, base)).toMatchObject({
+      conclusion: 'failure',
+      title: 'This branch has no lockfile yet',
+      committed: undefined,
+    });
   });
 
   it('does not bring a workflow back that left while onboarding is off', async () => {

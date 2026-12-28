@@ -14,7 +14,7 @@ The check **Actions Lockfile** appears on every pull request, in merge queues, a
 | Failure | The lockfile needs an update that the app can't commit, and the check shows the diff. Or a person has to look, for example because a tag moved.                                                                       |
 | Neutral | The app just committed the corrected lockfile, and the new commit has its own check. Or the repository has workflows but no lockfile yet, which is provisional until it's decided what installing the app does there. |
 
-On a pull request, the check only covers the workflows that the pull request affects: those it changes, those whose lockfile entries it changes, and those that use an action it changes. Problems in other workflows are listed, but don't fail the check. The check of the default branch covers everything. In a merge queue, the check works like on a pull request, but never commits.
+On a pull request, the check only covers what the pull request changes: the actions it adds or updates, and the lockfile entries it touches. Problems from before are listed, but don't fail the check, even in a workflow that the pull request edits. Entries that stay the same aren't looked up on GitHub again. The check of the default branch covers everything. In a merge queue, the check works like on a pull request, but never commits.
 
 If GitHub doesn't answer, the app tries again up to three times over about 36 minutes. After that the check fails and asks for a re-run.
 
@@ -25,12 +25,12 @@ A lockfile makes sure that the code you reviewed is the code that runs. So the a
 - An action that the pull request adds, or whose version it changes, gets a new entry, along with the actions it uses in turn.
 - An action that is still used keeps its commit. If the pull request drops its entry, the app restores the commit from before, even if the tag has moved since.
 - Entries that nothing uses any more are removed.
+- Problems from before the pull request stay as they are.
 
 If a pull request itself locks an action to another commit without changing its version, for example after `gh actions-lock --relock`, the app leaves that in place. The check then passes with a warning that names both commits.
 
 The app commits to the branch of the pull request, and never writes another file. It only shows the diff, and says why, when:
 
-- a workflow that the pull request affects already had a problem before. The update would then also lock actions that the pull request didn't touch.
 - a `uses:` line has to change as well, for example because a new `v4` becomes `v4.2.1`. With `narrow: false`, that `v4` stays as it is and the app can commit the lockfile.
 - the pull request comes from a fork or from the default branch, or it deletes the lockfile.
 - the last commit changed nothing but the lockfile. Otherwise two tools that disagree could overwrite each other forever.

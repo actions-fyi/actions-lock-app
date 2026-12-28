@@ -134,18 +134,19 @@ export function failure(title: string, reason: string): CheckResult {
 /**
  * Turns what the library found into the result people see.
  *
- * @param known Problems that the checked pull request didn't cause.
+ * @param older Problems that the checked change didn't cause. Undefined when the
+ * whole repository was checked.
  */
 export function reportOf(
   { valid, findings, changes }: LockResult,
   texts: Texts,
-  known: readonly Finding[] = [],
+  older?: readonly Finding[],
 ): CheckResult {
-  const older = known.length
+  const olderLines = older?.length
     ? [
         '',
         'These problems are older than this pull request and don’t fail it:\n',
-        ...known.map(describe),
+        ...older.map(describe),
       ]
     : [];
   const shown = SEVERITIES.flatMap((severity) =>
@@ -161,7 +162,7 @@ export function reportOf(
       summary: joinLines([
         'The lockfile can’t be updated until these are solved.\n',
         ...details,
-        ...older,
+        ...olderLines,
       ]),
       annotations,
     };
@@ -170,13 +171,15 @@ export function reportOf(
     const warnings = findings.filter(({ severity }) => severity === 'warning');
     return {
       conclusion: 'success',
-      title: `${known.length ? 'No new problems, but older ones' : 'The lockfile is correct'}${
+      title: `${older?.length ? 'No new problems, but older ones' : 'The lockfile is correct'}${
         warnings.length ? `, with ${plural(warnings.length, 'warning')}` : ''
       }`,
       summary: joinLines([
-        'Every action checked here is locked to a commit that GitHub confirms.\n',
+        older
+          ? 'Every action that changes here is locked to a commit that GitHub confirms.\n'
+          : 'Every action is locked to a commit that GitHub confirms.\n',
         ...details,
-        ...older,
+        ...olderLines,
       ]),
       annotations,
     };
@@ -192,7 +195,7 @@ export function reportOf(
       ...files,
       '',
       ...details,
-      ...older,
+      ...olderLines,
     ]),
     ...(patch !== undefined && { text: codeBlock('diff', patch) }),
     annotations,

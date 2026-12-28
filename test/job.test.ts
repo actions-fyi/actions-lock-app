@@ -215,7 +215,11 @@ describe('a fix', () => {
     ['it comes from the default branch', { pullHead: { ref: 'main' } }, 'default branch'],
     ['the branch moved', { pullHead: { sha: 'c'.repeat(40) } }, 'newer commit'],
     ['the last commit only wrote the lockfile', { lastCommit: [LOCKFILE] }, 'already updated'],
-    ['the pull request deletes the lockfile', { head: { [WORKFLOW]: RUN_ONLY } }, 'is missing'],
+    [
+      'the pull request deletes the lockfile',
+      { head: { [WORKFLOW]: RUN_ONLY }, changed: [LOCKFILE] },
+      'is missing',
+    ],
   ])('is only shown when %s', async (_, options, reason) => {
     const github = new FakeGitHub({ ...outdated, ...options });
     expect(await run(github)).toBe('done');

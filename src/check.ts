@@ -1,12 +1,12 @@
 import {
   lock,
+  lockChanges,
   LOCKFILE_PATH,
   LockfileError,
   WorkflowError,
   type Finding,
   type LockResult,
 } from '@actions-fyi/actions-lock';
-import { compareWithBase, keepsPins, withLockfile } from './base.ts';
 import { CommitFiles, UnreadableFileError } from './commit-files.ts';
 import { ConfigError, parseConfig, type Config } from './config.ts';
 import type { RepositoryClient } from './github.ts';
@@ -127,76 +127,39 @@ async function changeOf(client: RepositoryClient, job: Job): Promise<Change | un
 
 /** What the library found, limited to what a pull request is responsible for. */
 interface Update extends LockResult {
-  readonly known: readonly Finding[];
+  /** Errors that the change didn't cause. Undefined when everything was checked. */
+  readonly older?: readonly Finding[];
   /** Why the app must not commit the changes, if there are any. */
   readonly obstacle?: string;
 }
 
-async function lockAll(
-  client: RepositoryClient,
-  files: CommitFiles,
-  config: Config,
-): Promise<Update> {
-  const result = await lock(files, client.library, config.lock);
-  return { ...result, known: [] };
-}
-
-interface Correction {
-  readonly isOwnUpdate: boolean;
-  /** How many files have to change besides the lockfile. */
-  readonly others: number;
-  readonly start: string | undefined;
-  readonly before: string | undefined;
-  readonly after: string | undefined;
-}
-
-/** Why the app must not commit a new lockfile. Undefined when it may. */
-function findObstacle(correction: Correction): string | undefined {
-  const { isOwnUpdate, others, start, before, after } = correction;
-  if (others) {
+/** Why the app must not commit the changes. Undefined when it may. */
+function findObstacle(
+  changes: LockResult['changes'],
+  before: string | undefined,
+): string | undefined {
+  if ([...changes.keys()].some((path) => path !== LOCKFILE_PATH)) {
     return 'a workflow or action has to change too, and the app only writes the lockfile';
   }
   if (before === undefined) {
     return 'the lockfile is missing, which may be on purpose';
   }
-  if (after === undefined) {
-    return 'the lockfile has to be deleted';
-  }
-  if (!isOwnUpdate) {
-    return 'a workflow already had a problem before this pull request';
-  }
-  return keepsPins(start, after) ? undefined : 'it would change an existing pin';
+  return changes.has(LOCKFILE_PATH) && changes.get(LOCKFILE_PATH) === undefined
+    ? 'the lockfile has to be deleted'
+    : undefined;
 }
 
 /** Updates the lockfile only for what a change needs. */
-async function lockChanges(
+async function lockChange(
   client: RepositoryClient,
   files: CommitFiles,
   change: Change,
   config: Config,
 ): Promise<Update> {
-  const { paths, start, known, notes, isOwnUpdate } = await compareWithBase(
-    await change.loadBase(),
-    files,
-    change.paths,
-    config.lock,
-  );
-  const { valid, findings, changes }: LockResult = paths.length
-    ? await lock(withLockfile(files, start), client.library, { ...config.lock, paths })
-    : { valid: true, findings: [], changes: new Map() };
-
-  const before = await files.read(LOCKFILE_PATH);
-  const after = changes.has(LOCKFILE_PATH) ? changes.get(LOCKFILE_PATH) : start;
-  const others = [...changes].filter(([path]) => path !== LOCKFILE_PATH);
-  const isNew = valid && after !== before;
-  const obstacle = findObstacle({ isOwnUpdate, others: others.length, start, before, after });
-  return {
-    valid,
-    findings: [...findings, ...notes],
-    changes: new Map(isNew ? [...others, [LOCKFILE_PATH, after]] : others),
-    known,
-    ...(obstacle !== undefined && { obstacle }),
-  };
+  const base = await change.loadBase();
+  const result = await lockChanges(base, files, client.library, config.lock);
+  const obstacle = findObstacle(result.changes, await files.read(LOCKFILE_PATH));
+  return { ...result, ...(obstacle !== undefined && { obstacle }) };
 }
 
 /** Runs the library, and turns what it can't work with into a result. */
@@ -271,12 +234,21 @@ export async function checkLockfile(
         ),
       };
     }
+    // Neither side of the comparison has a lockfile, so nothing would be checked.
+    if (changed && !changed.includes(LOCKFILE_PATH)) {
+      return {
+        result: failure(
+          'This branch has no lockfile yet',
+          'The default branch has one by now. Merge it into this branch, so that the lockfile can follow the changes here.',
+        ),
+      };
+    }
   }
 
   const result = await attempt(client, async () =>
     change
-      ? await lockChanges(client, files, change, config)
-      : await lockAll(client, files, config),
+      ? await lockChange(client, files, change, config)
+      : await lock(files, client.library, config.lock),
   );
   if ('conclusion' in result) {
     return { result };
@@ -294,8 +266,8 @@ export async function checkLockfile(
     [...shown].map(async (path) => [path, await files.read(path)] as const),
   );
   // The branch of a merge queue takes no commits.
-  const { changes, obstacle, known } = result;
-  const report = reportOf(result, new Map(texts), known);
+  const { changes, obstacle, older } = result;
+  const report = reportOf(result, new Map(texts), older);
   if (!changes.size || pullNumber === undefined) {
     return { result: report };
   }
