@@ -1,7 +1,6 @@
 import { LOCKFILE_PATH } from '@actions-fyi/actions-lock';
 
 export const WORKFLOWS_DIRECTORY = '.github/workflows';
-export const CONFIG_PATH = '.github/actions-lock.yml';
 
 const WORKFLOW_FILE = /^\.github\/workflows\/[^/]+\.ya?ml$/;
 const ACTION_FILE = /(?:^|\/)action\.ya?ml$/;

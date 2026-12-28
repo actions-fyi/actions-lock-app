@@ -7,6 +7,7 @@ export interface CheckRun {
   readonly conclusion: string | null;
   readonly external_id: string | null;
   readonly output: { readonly title: string | null };
+  readonly app: { readonly slug?: string } | null;
 }
 
 interface Commit {
@@ -39,7 +40,7 @@ function isTemporary({ status, headers }: Response): boolean {
 export class TestRepository {
   readonly #url: string;
   readonly #token: string;
-  readonly #appId: number;
+  readonly #appSlug: string;
   #lastWrite: Promise<unknown> = Promise.resolve();
 
   constructor(options: {
@@ -47,11 +48,11 @@ export class TestRepository {
     readonly name: string;
     readonly token: string;
     /** The GitHub App whose checks count. */
-    readonly appId: number;
+    readonly appSlug: string;
   }) {
     this.#url = `${options.apiUrl}/repos/${options.name}`;
     this.#token = options.token;
-    this.#appId = options.appId;
+    this.#appSlug = options.appSlug;
   }
 
   async #send(method: string, path: string, body?: unknown, accept = 'json'): Promise<Response> {
@@ -194,13 +195,12 @@ export class TestRepository {
   async listChecks(sha: string, filter: 'all' | 'latest'): Promise<readonly CheckRun[]> {
     const query = new URLSearchParams({
       check_name: CHECK_NAME,
-      app_id: String(this.#appId),
       filter,
       per_page: '100',
     });
     const { check_runs: runs } = await this.#read<{ readonly check_runs: readonly CheckRun[] }>(
       `/commits/${sha}/check-runs?${query}`,
     );
-    return runs.toSorted((a, b) => b.id - a.id);
+    return runs.filter(({ app }) => app?.slug === this.#appSlug).toSorted((a, b) => b.id - a.id);
   }
 }

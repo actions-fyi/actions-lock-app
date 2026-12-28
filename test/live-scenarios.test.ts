@@ -51,8 +51,8 @@ async function check(base: Files, head: Files): Promise<FakeGitHub> {
 }
 
 /**
- * The live test runs after a deployment. This keeps what it expects in step
- * with the app before that.
+ * The live test only runs in the merge queue. This keeps what it expects in
+ * step with the app before that.
  */
 describe('a scenario of the live test', () => {
   it.each(SCENARIOS)('$name', async ({ base, head, conclusion, title, fix }) => {

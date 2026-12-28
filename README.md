@@ -78,7 +78,7 @@ pnpm build
 
 ## Live test
 
-The tests above use a simulated GitHub. After each deployment and every six hours, the workflow `live-test.yml` also tests the live app: it opens pull requests in [actions-lock-live-test](https://github.com/actions-fyi/actions-lock-live-test), waits for the app's checks and commits, and closes them again. They cover these cases:
+The tests above use a simulated GitHub. Before a pull request is merged, the workflow `live-test.yml` also tests it on the real GitHub and Cloudflare. In the merge queue, it deploys the queued commit to a test app, opens pull requests in [actions-lock-live-test](https://github.com/actions-fyi/actions-lock-live-test), and waits for the app's checks and commits. If one isn't as expected, the pull request leaves the queue and nothing is deployed to the live app. The pull requests cover these cases:
 
 - A new action with the right entry in the lockfile passes.
 - A new action without an entry gets one, and the app's commit is signed, changes nothing else and passes.
@@ -86,9 +86,21 @@ The tests above use a simulated GitHub. After each deployment and every six hour
 - A new action in a workflow that the lockfile leaves out fails.
 - Two pull requests with the same commit show the worse result, until the one that fails is closed.
 
-A case that fails is tried once more. If it fails again, the workflow opens an issue in this repository, and closes it once the test passes. The cases are in `live-test/scenarios.ts`, and `pnpm test` runs them against the simulated GitHub, so a change to the app that needs other expectations shows up before it's merged.
+A case that fails is tried once more. The cases are in `live-test/scenarios.ts`, and `pnpm test` runs them against the simulated GitHub, so a change to the app that needs other expectations shows up before the merge queue.
 
-Not covered are merge queues, forks, the Re-run button, the limits, webhooks that GitHub sends again, and two checks of one commit that end at the same moment.
+Not covered are merge queues, forks, the Re-run button, the limits, webhooks that GitHub sends again, and two checks of one commit that end at the same moment. The test app also doesn't show whether the live app's own settings on GitHub and Cloudflare are right.
+
+### The test app
+
+The test app is a GitHub App and a Worker of its own, so a test never touches the live app. `cloudflare.config.ts` gives it another name, address, limit and pair of queues when `cf` runs with `--mode live-test`. It's installed only in the test repository. The live app is installed there too, but `.github/actions-lock.yml` turns it off. The test app reads `.github/actions-lock-test.yml` instead.
+
+The workflow only replaces the code, with a token that may edit nothing but the test Worker. The queues, triggers, address, limits and bindings come from a deployment by hand, by someone who is signed in to Cloudflare:
+
+```sh
+pnpm exec cf deploy --mode live-test
+```
+
+Run it again on the pull request's branch when a change adds a binding or changes one of these settings. Until then, the live test fails if a binding is missing, and otherwise runs with the old settings.
 
 ## Deployment
 

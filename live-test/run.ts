@@ -1,8 +1,7 @@
 /**
- * Opens real pull requests in the test repository, and checks that the live app
+ * Opens real pull requests in the test repository, and checks that the test app
  * answers them correctly. The README describes it under "Live test".
  */
-import { randomUUID } from 'node:crypto';
 import { appendFile } from 'node:fs/promises';
 import process from 'node:process';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -26,8 +25,9 @@ interface Outcome {
   readonly hasPassed: boolean;
 }
 
-const APP_ID = 6417192;
-const APP_LOGIN = 'actions-lock[bot]';
+/** The test app, as in the address of its page on GitHub. */
+const APP_SLUG = 'actions-lock-test';
+const APP_LOGIN = `${APP_SLUG}[bot]`;
 /** The app usually takes about 10 seconds, and a few minutes when it has to wait for its limits. */
 const CHECK_TIMEOUT = 5 * 60 * 1000;
 const HEAD_TIMEOUT = 60 * 1000;
@@ -254,15 +254,11 @@ function describe({ name, problems, hasPassed }: Outcome): string {
   return [`- **${result}:** ${name}`, ...problems.map((problem) => `  - ${problem}`)].join('\n');
 }
 
-/** Hands a text to the workflow, if this runs in one. */
+/** Shows a text on the page of the workflow run, if this runs in one. */
 async function publish(report: string): Promise<void> {
-  const { GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary } = process.env;
+  const { GITHUB_STEP_SUMMARY: summary } = process.env;
   if (summary) {
     await appendFile(summary, `${report}\n`);
-  }
-  if (output) {
-    const end = randomUUID();
-    await appendFile(output, `report<<${end}\n${report}\n${end}\n`);
   }
 }
 
@@ -270,7 +266,7 @@ const repository = new TestRepository({
   apiUrl: process.env['GITHUB_API_URL'] ?? 'https://api.github.com',
   name: requireEnv('TEST_REPOSITORY'),
   token: requireEnv('TEST_REPOSITORY_TOKEN'),
-  appId: APP_ID,
+  appSlug: APP_SLUG,
 });
 await repository.deleteLeftovers();
 const outcomes = await Promise.all(

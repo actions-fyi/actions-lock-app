@@ -3,9 +3,6 @@ import * as entrypoint from './src/index.ts' with { type: 'cf-worker' };
 import type { Job } from './src/job.ts';
 
 // This file can't import values from src: the development server then refuses to serve those files.
-const JOB_QUEUE = 'actions-lock-jobs';
-/** Gets the jobs whose attempts all failed, so that their check can be ended. */
-const FAILED_JOB_QUEUE = 'actions-lock-failed-jobs';
 const MAX_RETRIES = 3;
 /**
  * The jobs that run at once, for all installations together. A job takes about
@@ -22,46 +19,88 @@ const JOBS_PER_MINUTE = 30;
 /** How often lost webhooks are looked for. RESEND_INTERVAL in src/settings.ts has to match. */
 const RESEND_SCHEDULE = '*/10 * * * *';
 
-export default defineConfig({
-  worker: {
-    name: 'actions-lock-app',
+/** What one deployment of the app must not share with another. */
+interface Deployment {
+  readonly name: string;
+  /** The only address: with a domain, the Worker gets none on workers.dev. */
+  readonly domain: string;
+  readonly jobQueue: string;
+  /** Gets the jobs whose attempts all failed, so that their check can be ended. */
+  readonly failedJobQueue: string;
+  /** Any number that nothing else in the Cloudflare account uses. */
+  readonly limitNamespace: string;
+  /** The file in each repository that holds its settings for the app. */
+  readonly configPath: string;
+}
+
+const LIVE: Deployment = {
+  name: 'actions-lock-app',
+  domain: 'lock.actions.fyi',
+  jobQueue: 'actions-lock-jobs',
+  failedJobQueue: 'actions-lock-failed-jobs',
+  limitNamespace: '6417192',
+  configPath: '.github/actions-lock.yml',
+};
+
+/** The app that the live test deploys before each merge. The README describes it. */
+const TEST: Deployment = {
+  name: 'actions-lock-app-test',
+  domain: 'lock-test.actions.fyi',
+  jobQueue: 'actions-lock-test-jobs',
+  failedJobQueue: 'actions-lock-test-failed-jobs',
+  limitNamespace: '6417193',
+  configPath: '.github/actions-lock-test.yml',
+};
+
+/** The mode of `cf build` and `cf deploy` that selects the test app. Vitest's own is `test`. */
+const TEST_MODE = 'live-test';
+
+function configure(deployment: Deployment) {
+  const { name, domain, jobQueue, failedJobQueue, limitNamespace, configPath } = deployment;
+  return {
+    name,
     entrypoint,
     compatibilityDate: '2026-12-17',
-    // The only address: with a domain, the Worker gets none on workers.dev.
-    domains: ['lock.actions.fyi'],
+    domains: [domain],
     observability: {
       enabled: true,
       logs: { enabled: true },
       traces: { enabled: true, headSamplingRate: 0.05 },
     },
     env: {
-      JOBS: bindings.queue<Job>({ name: JOB_QUEUE }),
+      JOBS: bindings.queue<Job>({ name: jobQueue }),
       // Being bound also makes the deployment create the queue.
-      FAILED_JOBS: bindings.queue<Job>({ name: FAILED_JOB_QUEUE }),
-      FAILED_JOB_QUEUE: bindings.text(FAILED_JOB_QUEUE),
-      // Counts the jobs of each installation, roughly and per Cloudflare location. The
-      // namespace is any number that nothing else in the Cloudflare account uses.
+      FAILED_JOBS: bindings.queue<Job>({ name: failedJobQueue }),
+      FAILED_JOB_QUEUE: bindings.text(failedJobQueue),
+      // Counts the jobs of each installation, roughly and per Cloudflare location.
       INSTALLATION_LIMIT: bindings.rateLimit({
-        namespace: '6417192',
+        namespace: limitNamespace,
         simple: { limit: JOBS_PER_MINUTE, period: 60 },
       }),
+      CONFIG_PATH: bindings.text(configPath),
+      // Lets the live test see when a new version answers.
+      VERSION: bindings.versionMetadata(),
       // The secrets are in src/secrets.ts: declared here, they would block the first deployment.
     },
     triggers: [
       // One job at a time, so that each has the limits of an invocation to itself.
       triggers.queue({
-        name: JOB_QUEUE,
+        name: jobQueue,
         maxBatchSize: 1,
         maxConcurrency: MAX_CONCURRENT_JOBS,
         maxRetries: MAX_RETRIES,
-        deadLetterQueue: FAILED_JOB_QUEUE,
+        deadLetterQueue: failedJobQueue,
       }),
       triggers.queue({
-        name: FAILED_JOB_QUEUE,
+        name: failedJobQueue,
         maxBatchSize: 1,
         maxRetries: MAX_RETRIES,
       }),
       triggers.scheduled({ schedule: RESEND_SCHEDULE }),
     ],
-  },
-});
+  };
+}
+
+export default defineConfig(({ mode }) => ({
+  worker: configure(mode === TEST_MODE ? TEST : LIVE),
+}));

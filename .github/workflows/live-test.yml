@@ -1,43 +1,45 @@
 name: Live Test
-# Tests the live app: opens real pull requests in actions-fyi/actions-lock-live-test and checks that
-# the app answers them correctly. It runs after each deployment, and every six hours for what breaks
-# without one. When it fails, it opens an issue here, and closes the issue once it passes again.
+# Tests a change on the real GitHub and Cloudflare before it's merged, and so before it's deployed.
+# In the merge queue it deploys the queued commit to the test app, a GitHub App and a Worker of
+# their own, opens real pull requests in actions-fyi/actions-lock-live-test, and checks that the
+# test app answers them correctly. The README describes the test app under "Live test".
 #
-# It runs on GitHub rather than on Cloudflare, so that it also notices when Cloudflare is down.
-# Nothing in the app depends on it.
+# The job Live Test is the required check. A pull request that isn't queued yet has nothing to test
+# here, so there the check passes right away.
 #
-# The pull requests need a token that may write workflow files, which GITHUB_TOKEN never may. Octo
-# STS gives one for the test repository alone, for an hour at most. Its trust policy is
-# actions-lock-live-test.sts.yaml in actions-fyi/.github, and accepts only this file on main.
+# In a merge queue, this file and everything else in the repository come from the queued commit. So
+# the jobs hold no more than this:
+# - Build runs the queued code and its dependencies, and has no credentials.
+# - Deploy gets the token for Cloudflare. It's a shared workflow at an immutable tag, which runs
+#   nothing from here; see there. OpenBao gives the token to no other workflow.
+# - Pull Requests runs the queued live-test/run.ts, without dependencies, with a token of Octo STS
+#   for the test repository alone. GITHUB_TOKEN can't do that, as it never may write workflow files.
+#   The trust policy is .github/chainguard/actions-lock-app.sts.yaml in the test repository, and
+#   accepts only this file in the merge queue.
 on:
-  push:
-    branches: [main]
-  schedule:
-    - cron: "26 1,7,13,19 * * *"
-  workflow_dispatch:
+  pull_request:
+  merge_group:
 
 permissions: {}
 
-# Runs one after the other. Of several that wait, GitHub keeps the newest.
+# There's one test app, so one run at a time uses it, and the others wait for their turn. A pull
+# request's run doesn't use it and never waits.
 concurrency:
-  group: live-test
+  group: live-test-${{ github.event_name == 'merge_group' && 'queue' || github.run_id }}
+  queue: max
 
 defaults:
   run:
     shell: bash
 
 jobs:
-  test:
-    name: Pull Requests
-    if: github.repository_owner == 'actions-fyi' && github.ref == 'refs/heads/main'
+  build:
+    name: Build
+    if: github.event_name == 'merge_group'
     runs-on: ubuntu-24.04-firewall
-    timeout-minutes: 60
+    timeout-minutes: 10
     permissions:
-      checks: read # Wait for Cloudflare's check on the pushed commit
       contents: read # Check the repository out
-      id-token: write # Exchange the job's OIDC token with Octo STS
-    outputs:
-      report: ${{ steps.test.outputs.report || steps.deployment.outputs.report }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7.0.1
@@ -48,89 +50,89 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      # Cloudflare deploys each push to main and reports it as a check. It cancels or skips a build
-      # when a newer commit follows, whose own run then waits for its deployment.
-      - name: Wait for Deployment
-        id: deployment
-        if: github.event_name == 'push'
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.1
+      - name: Install Dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          fail() {
-            echo "::error::$1"
-            echo "report=$1" >> "$GITHUB_OUTPUT"
-            exit 1
-          }
-          checks="repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=Workers%20Builds%3A%20actions-lock-app"
-          for (( i = 0; i < 90; i++ )); do
-            # An error counts as no answer yet.
-            conclusion="$(gh api "$checks" --jq '.check_runs[0].conclusion // ""' || true)"
-            case "$conclusion" in
-              "") sleep 10 ;;
-              success)
-                # The new version takes a moment to reach all of Cloudflare.
-                sleep 30
-                exit 0
-                ;;
-              cancelled | skipped | neutral | stale)
-                echo "::notice::Cloudflare's build is $conclusion, so this tests the version before."
-                exit 0
-                ;;
-              *) fail "Cloudflare's build of ${GITHUB_SHA::7} ended with $conclusion. The version before is still live." ;;
-            esac
-          done
-          fail "Cloudflare didn't deploy ${GITHUB_SHA::7} within 15 minutes."
+          CF_SEND_TELEMETRY: "false" # No usage metrics to Cloudflare
+        run: pnpm exec cf build --mode live-test
+      # .cloudflare is a hidden directory, which the action skips by default.
+      - name: Upload Build
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: live-test-build
+          path: .cloudflare/output/v1/workers/default
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1
+
+  deploy:
+    name: Deploy
+    needs: build
+    # What the job of _cloudflare-test-deploy.yml declares; a called job can't get more.
+    permissions:
+      id-token: write # Log in to OpenBao for a token that may only edit the test Worker
+    uses: actions-fyi/shared-workflows/.github/workflows/_cloudflare-test-deploy.yml@v17.1.0
+    with:
+      worker: actions-lock-app-test
+      artifact: live-test-build
+      version-url: https://lock-test.actions.fyi/version
+    secrets:
+      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+
+  test:
+    name: Pull Requests
+    needs: deploy
+    runs-on: ubuntu-24.04-firewall
+    timeout-minutes: 30
+    permissions:
+      contents: read # Check the repository out
+      id-token: write # Exchange the job's OIDC token with Octo STS
+    env:
+      TEST_REPOSITORY: actions-fyi/actions-lock-live-test
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
       - name: Get Test Repository Token
         id: sts
         uses: octo-sts/action@v1.1.1
         with:
-          scope: ${{ github.repository_owner }}
-          identity: actions-lock-live-test
+          scope: ${{ env.TEST_REPOSITORY }}
+          identity: actions-lock-app
       # Has no dependencies, so nothing is installed.
       - name: Test
-        id: test
         env:
-          TEST_REPOSITORY: ${{ github.repository_owner }}/actions-lock-live-test
           TEST_REPOSITORY_TOKEN: ${{ steps.sts.outputs.token }}
         run: node live-test/run.ts
 
-  alert:
-    name: Alert
-    needs: test
-    # Also when the test couldn't run at all. A cancelled run says nothing.
-    if: ${{ !cancelled() && contains(fromJSON('["success", "failure"]'), needs.test.result) }}
+  result:
+    name: Live Test
+    needs: [build, deploy, test]
+    # Also when a job before it failed: GitHub counts a skipped required check as passed.
+    if: always()
     runs-on: ubuntu-24.04-firewall
     timeout-minutes: 5
     permissions:
       contents: read # Let the egress firewall read its policy
-      issues: write # Open, update and close the issue
     steps:
-      - name: Update Issue
+      - name: Check Result
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TITLE: The live test fails
-          ASSIGNEE: matfax
+          EVENT: ${{ github.event_name }}
           RESULT: ${{ needs.test.result }}
-          REPORT: ${{ needs.test.outputs.report }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          ROLLBACK_URL: ${{ github.server_url }}/${{ github.repository }}#going-back-to-the-previous-version
         run: |
-          # Only an issue that this workflow opened counts, whatever others are called.
-          issue="$(gh api "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
-            --jq 'map(select(.title == env.TITLE and .pull_request == null))[0].number // ""')"
-          if [[ "$RESULT" == success ]]; then
-            if [[ -n "$issue" ]]; then
-              gh issue close "$issue" --comment "The [live test]($RUN_URL) passes again."
-            fi
-            exit 0
-          fi
-          body="$(printf '%s\n\n%s\n\n%s\n' \
-            "The [live test]($RUN_URL) of the app failed." \
-            "${REPORT:-The test could not run. The log of the run says why.}" \
-            "If the app itself is broken, [go back to the previous version]($ROLLBACK_URL). This issue closes itself once the test passes.")"
-          if [[ -n "$issue" ]]; then
-            gh issue comment "$issue" --body "$body"
-          else
-            gh issue create --title "$TITLE" --body "$body" --assignee "$ASSIGNEE"
+          if [[ "$EVENT" != merge_group ]]; then
+            echo "::notice::The live test runs in the merge queue."
+          elif [[ "$RESULT" != success ]]; then
+            echo "::error::The live test didn't pass. The jobs before this one say why."
+            exit 1
           fi

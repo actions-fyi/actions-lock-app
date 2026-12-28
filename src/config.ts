@@ -1,6 +1,5 @@
 import type { LockOptions } from '@actions-fyi/actions-lock';
 import { parse, YAMLError } from 'yaml';
-import { CONFIG_PATH } from './paths.ts';
 
 export type Mode = 'fix' | 'report' | 'off';
 
@@ -20,12 +19,12 @@ function isMapping(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function parseYaml(text: string): unknown {
+function parseYaml(text: string, path: string): unknown {
   try {
     return parse(text);
   } catch (error) {
     if (error instanceof YAMLError) {
-      throw new ConfigError(`${CONFIG_PATH} is not valid YAML: ${error.message}`, { cause: error });
+      throw new ConfigError(`${path} is not valid YAML: ${error.message}`, { cause: error });
     }
     throw error;
   }
@@ -34,13 +33,14 @@ function parseYaml(text: string): unknown {
 /**
  * Reads the config file. Without one, every setting has its default.
  *
+ * @param path Where the file is, for the messages.
  * @throws {ConfigError} for an unknown key or value, so that a typo never
  * silently changes what the app does.
  */
-export function parseConfig(text: string | undefined): Config {
-  const content = (text === undefined ? undefined : parseYaml(text)) ?? {};
+export function parseConfig(text: string | undefined, path: string): Config {
+  const content = (text === undefined ? undefined : parseYaml(text, path)) ?? {};
   if (!isMapping(content)) {
-    throw new ConfigError(`${CONFIG_PATH} must be a mapping of keys to values`);
+    throw new ConfigError(`${path} must be a mapping of keys to values`);
   }
   const unread = new Set(Object.keys(content));
   const setting = <const TValue>(
@@ -53,7 +53,7 @@ export function parseConfig(text: string | undefined): Config {
     }
     const found = values.find((value) => value === content[key]);
     if (found === undefined) {
-      throw new ConfigError(`${CONFIG_PATH}: ${key} must be ${values.join(' or ')}`);
+      throw new ConfigError(`${path}: ${key} must be ${values.join(' or ')}`);
     }
     return found;
   };
@@ -69,7 +69,7 @@ export function parseConfig(text: string | undefined): Config {
   };
   const [unknown] = unread;
   if (unknown !== undefined) {
-    throw new ConfigError(`${CONFIG_PATH}: there is no setting named ${unknown}`);
+    throw new ConfigError(`${path}: there is no setting named ${unknown}`);
   }
   return config;
 }
