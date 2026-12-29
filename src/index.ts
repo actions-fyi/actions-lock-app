@@ -71,9 +71,14 @@ async function handle(message: Message<Job>, hasFailed: boolean, env: AppEnv): P
 
 export default {
   async fetch(request, env): Promise<Response> {
-    const { pathname } = new URL(request.url);
+    const { pathname, search } = new URL(request.url);
     if (pathname === VERSION_PATH) {
       return new Response(env.VERSION.id, { headers: { 'cache-control': 'no-store' } });
+    }
+    // A website on the same domain can take over "/", but a Cloudflare route for
+    // that path matches no query string, so links like /?ref=x end up here.
+    if (pathname === '/' && search !== '') {
+      return new Response(null, { status: 302, headers: { location: '/' } });
     }
     if (pathname !== WEBHOOK_PATH) {
       return new Response('Not found', { status: 404 });
