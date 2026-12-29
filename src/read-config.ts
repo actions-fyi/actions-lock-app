@@ -3,6 +3,7 @@ import { combine, ConfigError, parseConfig, type Config, type Settings } from '.
 import type { RepositoryAccess, RepositoryClient } from './github.ts';
 import type { Job } from './job.ts';
 import {
+  asksForVisibility,
   ORG_REPOSITORY,
   orgPathOf,
   parseOrgConfig,
@@ -44,6 +45,12 @@ async function readProperties(
   return new Map(data.map(({ property_name: name, value }) => [name, value]));
 }
 
+/** Whether the repository is public, private or internal. */
+async function readVisibility({ octokit, repository }: RepositoryAccess): Promise<string> {
+  const { data } = await octokit.request('GET /repos/{owner}/{repo}', repository);
+  return data.visibility ?? (data.private ? 'private' : 'public');
+}
+
 function isOrgRepository({ repository }: Job): boolean {
   return repository.name.toLowerCase() === ORG_REPOSITORY;
 }
@@ -68,10 +75,15 @@ async function readOrgSettings(
       { cause: rules },
     );
   }
-  const properties = propertyNamesIn(rules).length
-    ? await readProperties(client, job)
-    : new Map<string, never>();
-  return settingsFor(rules, job.repository.name, properties);
+  const [visibility, properties] = await Promise.all([
+    asksForVisibility(rules) ? readVisibility(client) : undefined,
+    propertyNamesIn(rules).length ? readProperties(client, job) : undefined,
+  ]);
+  return settingsFor(rules, {
+    name: job.repository.name,
+    ...(visibility !== undefined && { visibility }),
+    ...(properties && { properties }),
+  });
 }
 
 /**

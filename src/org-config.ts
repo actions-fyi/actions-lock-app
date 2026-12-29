@@ -13,8 +13,17 @@ export const ORG_REPOSITORY = '.github';
 /** The values of a repository's custom properties by name. */
 export type Properties = ReadonlyMap<string, string | readonly string[] | null>;
 
+/** What the filters compare. A part that no filter asks for may be absent. */
+export interface Subject {
+  readonly name: string;
+  readonly visibility?: string;
+  readonly properties?: Properties;
+}
+
 /** Which repositories a rule applies to. Every condition has to match. */
 interface Filter {
+  /** Any when empty. */
+  readonly visibilities: readonly string[];
   /** The values that each property may have. */
   readonly properties: ReadonlyMap<string, readonly string[]>;
   readonly included: readonly string[];
@@ -28,6 +37,9 @@ interface Rule {
 
 export type OrgConfig = readonly Rule[];
 
+/** Every check of the organization goes through all of them. */
+const MAX_RULES = 100;
+const VISIBILITIES: readonly string[] = ['public', 'private', 'internal'];
 /** Matches "sandbox-*", "*"; rejects "octo/demo", "sandbox-[ab]". */
 const REPOSITORY_PATTERN = /^[\w.*-]+$/;
 /** The names GitHub allows. Matches "team", "cost-center"; rejects "my team". */
@@ -55,10 +67,14 @@ function readList(value: unknown, place: string): readonly string[] {
 
 function readFilter(match: unknown, place: string): Filter {
   if (!isMapping(match) || !Object.keys(match).length) {
-    throw new ConfigError(`${place} must have properties or repositories`);
+    throw new ConfigError(`${place} must have visibility, properties or repositories`);
   }
-  assertKeys(match, ['properties', 'repositories'], place);
-  const { properties = {}, repositories } = match;
+  assertKeys(match, ['visibility', 'properties', 'repositories'], place);
+  const { visibility, properties = {}, repositories } = match;
+  const visibilities = 'visibility' in match ? readList(visibility, `${place}.visibility`) : [];
+  if (!visibilities.every((value) => VISIBILITIES.includes(value))) {
+    throw new ConfigError(`${place}.visibility must be ${VISIBILITIES.join(' or ')}`);
+  }
   if (!isMapping(properties) || ('properties' in match && !Object.keys(properties).length)) {
     throw new ConfigError(`${place}.properties must be a mapping of names to values`);
   }
@@ -79,7 +95,7 @@ function readFilter(match: unknown, place: string): Filter {
       `${place}.repositories: ${wrong || '!'} must be a name without the owner, where * stands for any text`,
     );
   }
-  return { properties: new Map(values), included, excluded };
+  return { visibilities, properties: new Map(values), included, excluded };
 }
 
 /**
@@ -93,6 +109,9 @@ export function parseOrgConfig(text: string | undefined, path: string): OrgConfi
   const { rules = [] } = content;
   if (!Array.isArray(rules)) {
     throw new ConfigError(`${path}: rules must be a list`);
+  }
+  if (rules.length > MAX_RULES) {
+    throw new ConfigError(`${path} must not have more than ${MAX_RULES} rules`);
   }
   return rules.map((rule: unknown, index) => {
     const place = `${path}: rule ${index + 1}`;
@@ -108,7 +127,7 @@ export function parseOrgConfig(text: string | undefined, path: string): OrgConfi
       filter:
         'match' in rule
           ? readFilter(rule['match'], `${place}, match`)
-          : { properties: new Map(), included: [], excluded: [] },
+          : { visibilities: [], properties: new Map(), included: [], excluded: [] },
       settings: readSettings(settings, `${place}, settings`),
     };
   });
@@ -137,16 +156,16 @@ function fits(name: string, pattern: string): boolean {
 }
 
 function matches(
-  { properties, included, excluded }: Filter,
-  repository: string,
-  actual: Properties,
+  { visibilities, properties, included, excluded }: Filter,
+  { name: repository, visibility = '', properties: actual }: Subject,
 ): boolean {
   return (
+    (!visibilities.length || visibilities.includes(visibility)) &&
     (!included.length || included.some((pattern) => fits(repository, pattern))) &&
     !excluded.some((pattern) => fits(repository, pattern)) &&
     [...properties].every(([name, allowed]) =>
       // A property that allows several values matches with any of them.
-      [actual.get(name) ?? []].flat().some((value) => allowed.includes(value)),
+      [actual?.get(name) ?? []].flat().some((value) => allowed.includes(value)),
     )
   );
 }
@@ -156,16 +175,15 @@ export function propertyNamesIn(rules: OrgConfig): readonly string[] {
   return [...new Set(rules.flatMap(({ filter }) => [...filter.properties.keys()]))];
 }
 
+/** Whether a filter asks for the visibility. */
+export function asksForVisibility(rules: OrgConfig): boolean {
+  return rules.some(({ filter }) => filter.visibilities.length > 0);
+}
+
 /** What the rules set for a repository. Later rules win, one setting at a time. */
-export function settingsFor(
-  rules: OrgConfig,
-  repository: string,
-  properties: Properties,
-): Settings {
+export function settingsFor(rules: OrgConfig, repository: Subject): Settings {
   return Object.assign(
     {},
-    ...rules
-      .filter(({ filter }) => matches(filter, repository, properties))
-      .map(({ settings }) => settings),
+    ...rules.filter(({ filter }) => matches(filter, repository)).map(({ settings }) => settings),
   ) as Settings;
 }

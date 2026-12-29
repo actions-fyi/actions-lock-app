@@ -75,12 +75,14 @@ rules:
 
 - **`settings`** takes the keys above.
 - **`match`** says which repositories the rule applies to. Without it, the rule applies to all of them. Otherwise every condition has to match:
+  - `visibility` is `public`, `private` or `internal`, or a list of them.
   - `properties` compares any [custom properties](https://docs.github.com/en/organizations/managing-organization-settings/managing-custom-properties-for-repositories-in-your-organization) of the organization. Of several values, one has to match. A property without a value never matches.
   - `repositories` compares the name without the owner. `*` stands for any text, and `!` excludes. Of the others, one has to match.
+- The file can hold up to 100 rules and 50,000 characters. More count as a mistake.
 - If several rules apply, the later one wins, one setting at a time.
 - The rules win over the file in the repository, which decides what they leave open. If a rule sets `required: true`, the repository can't get around it: `mode: off` works like `report`, and `onboard: false` has no effect.
 
-The app has to be installed on the repository `.github` too. If it isn't, **no rule applies**, because GitHub doesn't tell the app whether the repository exists. For custom properties, it needs no further permission.
+The app has to be installed on the repository `.github` too. If it isn't, **no rule applies**, because GitHub doesn't tell the app whether the repository exists. The filters need no further permission.
 
 A mistake in the file fails the check in all repositories, so that no rule is dropped silently. A pull request that changes the file is checked for such mistakes before, also in the filters. If a filter names a property that `.github` itself has no value for, the check passes with a warning, because the name may be misspelled. The app can't see the list of all properties. Nothing is checked where `mode: off` applies to `.github`.
 

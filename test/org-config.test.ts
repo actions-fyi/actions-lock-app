@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { ConfigError } from '../src/config.ts';
 import worker from '../src/index.ts';
 import type { Job } from '../src/job.ts';
-import { orgPathOf, parseOrgConfig, settingsFor, type Properties } from '../src/org-config.ts';
+import { orgPathOf, parseOrgConfig, settingsFor, type Subject } from '../src/org-config.ts';
 import { FakeGitHub, pullRequestJob, secrets, type FakeCheckRun } from './fake-github.ts';
 import { network } from './setup.ts';
 
@@ -42,8 +42,8 @@ async function run(
   return { run: github.checkRuns[0], isDone: explicitAcks.length > 0 };
 }
 
-function settings(text: string, repository = 'demo', properties: Properties = new Map()): unknown {
-  return settingsFor(parseOrgConfig(text, ORG_CONFIG), repository, properties);
+function settings(text: string, subject: Partial<Subject> = {}): unknown {
+  return settingsFor(parseOrgConfig(text, ORG_CONFIG), { name: 'demo', ...subject });
 }
 
 describe('the rules of an organization', () => {
@@ -66,10 +66,10 @@ describe('the rules of an organization', () => {
   ])('match the repositories %s with %s: %s', (patterns, name, isMatch) => {
     const list = patterns.startsWith('[') ? patterns : `'${patterns}'`;
     const text = `rules:\n  - match: { repositories: ${list} }\n    settings: { required: true }`;
-    expect(settings(text, name)).toEqual(isMatch ? { required: true } : {});
+    expect(settings(text, { name })).toEqual(isMatch ? { required: true } : {});
   });
 
-  it.each<[string, Properties, boolean]>([
+  it.each<[string, NonNullable<Subject['properties']>, boolean]>([
     ['{ setup: true }', new Map([['setup', 'true']]), true],
     ['{ setup: true }', new Map([['setup', 'false']]), false],
     ['{ setup: true }', new Map([['setup', null]]), false],
@@ -79,7 +79,22 @@ describe('the rules of an organization', () => {
     ['{ setup: true, team: core }', new Map([['setup', 'true']]), false],
   ])('match the properties %s', (properties, actual, isMatch) => {
     const text = `rules:\n  - match: { properties: ${properties} }\n    settings: { mode: off }`;
-    expect(settings(text, 'demo', actual)).toEqual(isMatch ? { mode: 'off' } : {});
+    expect(settings(text, { properties: actual })).toEqual(isMatch ? { mode: 'off' } : {});
+  });
+
+  it('are limited', () => {
+    const rules = (count: number) => `rules:\n${'  - settings: { mode: fix }\n'.repeat(count)}`;
+    expect(parseOrgConfig(rules(100), ORG_CONFIG)).toHaveLength(100);
+    expect(() => parseOrgConfig(rules(101), ORG_CONFIG)).toThrow('more than 100 rules');
+    const long = `# ${'x'.repeat(50_000)}\n${rules(1)}`;
+    expect(() => parseOrgConfig(long, ORG_CONFIG)).toThrow('longer than 50000 characters');
+  });
+
+  it('match the visibility', () => {
+    const text =
+      'rules:\n  - match: { visibility: [private, internal] }\n    settings: { mode: off }';
+    expect(settings(text, { visibility: 'private' })).toEqual({ mode: 'off' });
+    expect(settings(text, { visibility: 'public' })).toEqual({});
   });
 
   it('let a later one win, one setting at a time', () => {
@@ -100,6 +115,8 @@ describe('the rules of an organization', () => {
     'rules: [{ match: {}, settings: { mode: fix } }]',
     'rules: [{ match: , settings: { mode: fix } }]',
     'rules: [{ match: { repository: demo }, settings: { mode: fix } }]',
+    'rules: [{ match: { visibility: secret }, settings: { mode: fix } }]',
+    'rules: [{ match: { visibility: }, settings: { mode: fix } }]',
     'rules: [{ match: { repositories: [] }, settings: { mode: fix } }]',
     'rules: [{ match: { repositories: octo/demo }, settings: { mode: fix } }]',
     'rules: [{ match: { repositories: ["!"] }, settings: { mode: fix } }]',
@@ -120,6 +137,22 @@ describe('a job in an organization with rules', () => {
     expect((await run({ organization, properties: { tier: '3' } })).run).toMatchObject({
       conclusion: 'neutral',
     });
+  });
+
+  it('can depend on whether it is private', async () => {
+    const organization = {
+      [ORG_CONFIG]: `rules:
+  - settings: { required: true }
+  - match: { visibility: private, properties: { setup: false } }
+    settings: { mode: off, required: false }
+`,
+    };
+    const outcome = async (visibility: string, setup: string) =>
+      (await run({ organization, visibility, properties: { setup } })).run;
+    expect(await outcome('public', 'true')).toMatchObject(MISSING);
+    expect(await outcome('public', 'false')).toMatchObject(MISSING);
+    expect(await outcome('private', 'true')).toMatchObject(MISSING);
+    expect(await outcome('private', 'false')).toBeUndefined();
   });
 
   it('is not affected when there are none', async () => {

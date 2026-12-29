@@ -27,6 +27,8 @@ export class ConfigError extends Error {
 
 type Mapping = Readonly<Record<string, unknown>>;
 
+/** More than 100 rules take. Parsing a longer file would cost every check too much time. */
+const MAX_LENGTH = 50_000;
 const BOOLEANS = [true, false] as const;
 
 export function isMapping(value: unknown): value is Mapping {
@@ -39,6 +41,9 @@ export function isMapping(value: unknown): value is Mapping {
  * @param path Where the file is, for the messages.
  */
 export function parseMapping(text: string | undefined, path: string): Mapping {
+  if (text !== undefined && text.length > MAX_LENGTH) {
+    throw new ConfigError(`${path} must not be longer than ${MAX_LENGTH} characters`);
+  }
   let content: unknown;
   try {
     content = (text === undefined ? undefined : parse(text)) ?? {};
