@@ -2,6 +2,7 @@
   "name": "actions-lock-app",
   "private": true,
   "description": "GitHub App that keeps GitHub Actions lockfiles correct in pull requests",
+  "license": "AGPL-3.0-only",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/actions-fyi/actions-lock-app.git"

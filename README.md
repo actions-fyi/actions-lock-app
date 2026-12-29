@@ -202,3 +202,9 @@ The GitHub App needs these settings:
 Leave the event Check run off, or GitHub sends one for every check of every app. According to [GitHub's documentation](https://docs.github.com/en/webhooks/webhook-events-and-payloads#check_run), a press on **Re-run** reaches the app anyway, because it may write checks. Check suite and installation events also arrive unasked, and the app ignores them.
 
 Merge queues need no further event or permission. Their temporary branches arrive as pushes.
+
+## License
+
+Copyright (C) 2026 Matthias Fax
+
+The app is open source under the [GNU Affero General Public License, version 3](LICENSE) only (`AGPL-3.0-only`). You may use, change and host it, also commercially. If you change it and let others use your copy, for example by installing it in their repositories, section 13 of the license requires you to offer them the source code of your version. A prominent link in your GitHub App's description is one way to do that.
