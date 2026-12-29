@@ -10,7 +10,7 @@ interface Payload {
     readonly id: number;
     readonly name: string;
     readonly default_branch: string;
-    readonly owner: { readonly login: string };
+    readonly owner: { readonly login: string; readonly type?: string };
   };
 }
 
@@ -141,6 +141,7 @@ export function jobOf(event: string | null, payload: Payload): Job | undefined {
           id: repository.id,
           owner: repository.owner.login,
           name: repository.name,
+          ...(repository.owner.type === 'User' && { isPersonal: true }),
         },
         ...target,
       }

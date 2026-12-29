@@ -1,5 +1,5 @@
 import type { RepoFiles } from '@actions-fyi/actions-lock';
-import type { RepositoryClient } from './github.ts';
+import type { RepositoryAccess } from './github.ts';
 
 interface GitBlob {
   /** Null for a binary file. */
@@ -51,13 +51,13 @@ function textOf(path: string, { text, isTruncated }: Partial<GitBlob>): string {
  * link reads as the path it holds, and is never followed.
  */
 export class CommitFiles implements RepoFiles {
-  readonly #client: RepositoryClient;
+  readonly #client: RepositoryAccess;
   readonly #revision: string;
   readonly #directories = new Map<string, Promise<ReadonlyMap<string, GitBlob>>>();
   readonly #texts = new Map<string, Promise<string | undefined>>();
 
   /** @param revision A commit SHA, or `HEAD` for the default branch. */
-  constructor(client: RepositoryClient, revision: string) {
+  constructor(client: RepositoryAccess, revision: string) {
     this.#client = client;
     this.#revision = revision;
   }

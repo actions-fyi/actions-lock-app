@@ -43,7 +43,7 @@ The app commits to the branch of the pull request, and never writes another file
 
 ## Configuration
 
-The app needs no configuration. To change a default, add `.github/actions-lock.yml` to the default branch. The app ignores the version in a pull request.
+The app needs no configuration. To change a default, add `.github/actions-lock.yml` to the default branch. The app always reads it from there, so a pull request can't relax its own check. If a pull request changes the file, the app only checks the new version for mistakes.
 
 | Key                     | Default | Effect                                                                                    |
 | ----------------------- | ------- | ----------------------------------------------------------------------------------------- |
@@ -56,9 +56,39 @@ The app needs no configuration. To change a default, add `.github/actions-lock.y
 
 An unknown key or value fails the check.
 
+### Settings for a whole organization
+
+An organization or user account can set all of this in one place, in the file `.github/actions-lock-org.yml` of its repository `.github`. It lists rules:
+
+```yaml
+rules:
+  - settings:
+      mode: report
+  - match:
+      properties:
+        team: [core, infra]
+      repositories: ['*', '!sandbox-*']
+    settings:
+      mode: fix
+      required: true
+```
+
+- **`settings`** takes the keys above.
+- **`match`** says which repositories the rule applies to. Without it, the rule applies to all of them. Otherwise every condition has to match:
+  - `properties` compares any [custom properties](https://docs.github.com/en/organizations/managing-organization-settings/managing-custom-properties-for-repositories-in-your-organization) of the organization. Of several values, one has to match. A property without a value never matches.
+  - `repositories` compares the name without the owner. `*` stands for any text, and `!` excludes. Of the others, one has to match.
+- If several rules apply, the later one wins, one setting at a time.
+- The rules win over the file in the repository, which decides what they leave open. If a rule sets `required: true`, the repository can't get around it: `mode: off` works like `report`, and `onboard: false` has no effect.
+
+The app has to be installed on the repository `.github` too. If it isn't, **no rule applies**, because GitHub doesn't tell the app whether the repository exists. For custom properties, it needs no further permission.
+
+A mistake in the file fails the check in all repositories, so that no rule is dropped silently. A pull request that changes the file is checked for such mistakes before, also in the filters. If a filter names a property that `.github` itself has no value for, the check passes with a warning, because the name may be misspelled. The app can't see the list of all properties. Nothing is checked where `mode: off` applies to `.github`.
+
+A changed setting or property applies from the next check on. To repeat a check that has ended, press **Re-run**.
+
 ### Require a lockfile
 
-With `required: true`, a pull request that changes a workflow, an action or the lockfile fails while the repository has no lockfile, also in a merge queue. The check shows the first lockfile as a diff, along with the lines in workflows that have to change. Other pull requests still pass, so that turning this on doesn't stop all work. The check only stops a merge if a ruleset requires it. `mode: off` still turns the whole app off, and with it this check.
+With `required: true`, a pull request that changes a workflow, an action or the lockfile fails while the repository has no lockfile, also in a merge queue. The check shows the first lockfile as a diff, along with the lines in workflows that have to change. Other pull requests still pass, so that turning this on doesn't stop all work. The check only stops a merge if a ruleset requires it. In the same file, `mode: off` still turns the whole app off, and with it this check.
 
 ## How it works
 
@@ -68,7 +98,7 @@ At most 10 jobs run at once. A job that has to wait, for example for GitHub's ra
 
 GitHub sends each webhook only once, even if the app doesn't answer. Every 10 minutes, the Worker therefore looks through GitHub's list of the last three days and has the webhooks that never arrived sent again, up to five times over about a day and a half. If a webhook still fails after that, the logs name it, without its content. After an outage, at most 60 are sent again per run, the newest first. If the list is very long, a run only reads the newest 5,000 entries. A pull request webhook that arrives late is only checked while the pull request is open and still at that commit.
 
-Each job gets a token for its one repository, which can read its files and write checks, but can't change files. Only when there is something to commit, the job gets a second token, which it only uses to write the lockfile.
+Each job gets a token for its one repository, which can read its files and write checks, but can't change files. A second token can only read the files of the owner's repository `.github`, for the rules. Only when there is something to commit, the job gets another token, which it only uses to write the lockfile.
 
 ## Development
 
@@ -95,11 +125,11 @@ The tests above use a simulated GitHub. Before a pull request is merged, the wor
 
 A case that fails is tried once more. The cases are in `live-test/scenarios.ts`, and `pnpm test` runs them against the simulated GitHub, so a change to the app that needs other expectations shows up before the merge queue.
 
-Not covered are merge queues, forks, the Re-run button, the limits, webhooks that GitHub sends again, and two checks of one commit that end at the same moment. The test app also doesn't show whether the live app's own settings on GitHub and Cloudflare are right.
+Not covered are the settings for a whole organization, merge queues, forks, the Re-run button, the limits, webhooks that GitHub sends again, and two checks of one commit that end at the same moment. The test app also doesn't show whether the live app's own settings on GitHub and Cloudflare are right.
 
 ### The test app
 
-The test app is a GitHub App and a Worker of its own, so a test never touches the live app. `cloudflare.config.ts` gives it another name, address, limit and pair of queues when `cf` runs with `--mode live-test`. It's installed only in the test repository. The live app is installed there too, but `.github/actions-lock.yml` turns it off. The test app reads `.github/actions-lock-test.yml` instead, which has to contain `required: true`.
+The test app is a GitHub App and a Worker of its own, so a test never touches the live app. `cloudflare.config.ts` gives it another name, address, limit and pair of queues when `cf` runs with `--mode live-test`. It's installed only in the test repository. The live app is installed there too, but `.github/actions-lock.yml` turns it off. Rules of the organization that set `mode` or `required` have to leave out the test repository, or the live app answers there. The test app reads `.github/actions-lock-test.yml` instead, which has to contain `required: true`.
 
 The workflow finds them through these variables of the environment `live-test` of this repository on GitHub. Limit the environment to the branches `gh-readonly-queue/main/*`, so that only the merge queue can use it. Each live test in the queue is recorded there as a deployment, which succeeds only if the whole test has passed.
 

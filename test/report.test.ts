@@ -1,6 +1,6 @@
 import type { Finding, LockResult } from '@actions-fyi/actions-lock';
 import { describe, expect, it } from 'vitest';
-import { ConfigError, parseConfig } from '../src/config.ts';
+import { ConfigError, parseConfig, toConfig } from '../src/config.ts';
 import { codeBlock, escapeMarkdown } from '../src/markdown.ts';
 import { reportOf } from '../src/report.ts';
 
@@ -54,12 +54,22 @@ describe('the config', () => {
       migrateLocalActions: false,
       ignoreLocalActions: false,
     };
-    expect(parseConfig(undefined, CONFIG)).toEqual({ mode: 'fix', required: false, lock });
-    expect(parseConfig('# nothing yet\n', CONFIG)).toEqual({ mode: 'fix', required: false, lock });
+    expect(toConfig(parseConfig(undefined, CONFIG))).toEqual({
+      mode: 'fix',
+      required: false,
+      lock,
+    });
+    expect(toConfig(parseConfig('# nothing yet\n', CONFIG))).toEqual({
+      mode: 'fix',
+      required: false,
+      lock,
+    });
   });
 
   it('changes what it names', () => {
-    expect(parseConfig('mode: report\nnarrow: false\nlocal-actions: warn', CONFIG)).toMatchObject({
+    expect(
+      toConfig(parseConfig('mode: report\nnarrow: false\nlocal-actions: warn', CONFIG)),
+    ).toMatchObject({
       mode: 'report',
       lock: { narrow: false, ignoreLocalActions: true },
     });

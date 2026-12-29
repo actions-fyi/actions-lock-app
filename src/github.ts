@@ -16,11 +16,23 @@ const PERMISSIONS = { checks: 'write', contents: 'read', pull_requests: 'read' }
  */
 const WRITE_PERMISSIONS = { single_file: 'write', workflows: 'write' } as const;
 
+/** What reading another repository of the same owner needs. */
+const READ_PERMISSIONS = { contents: 'read' } as const;
+
 export type Credentials = Pick<Secrets, 'GITHUB_APP_ID' | 'GITHUB_PRIVATE_KEY'>;
 
 type AppAuth = ReturnType<typeof createAppAuth>;
 
-type GetToken = (permissions: typeof PERMISSIONS | typeof WRITE_PERMISSIONS) => Promise<string>;
+type Permissions = typeof PERMISSIONS | typeof WRITE_PERMISSIONS | typeof READ_PERMISSIONS;
+
+/** Gets a token for the job's repository, or for another one of the same owner. */
+type GetToken = (permissions: Permissions, otherName?: string) => Promise<string>;
+
+/** A repository, and a client whose token can read its files. */
+export interface RepositoryAccess {
+  readonly octokit: Octokit;
+  readonly repository: { readonly owner: string; readonly repo: string };
+}
 
 function createAuth({ GITHUB_APP_ID, GITHUB_PRIVATE_KEY }: Credentials): AppAuth {
   return createAppAuth({
@@ -42,7 +54,7 @@ export async function connectApp(credentials: Credentials): Promise<Octokit> {
 }
 
 /** GitHub as one job sees it: one repository, and a limited number of requests. */
-export class RepositoryClient {
+export class RepositoryClient implements RepositoryAccess {
   readonly octokit: Octokit;
   readonly appId: number;
   readonly repository: { readonly owner: string; readonly repo: string };
@@ -71,12 +83,14 @@ export class RepositoryClient {
   /** Gets a token that can reach nothing but the job's repository. */
   static async connect(job: Job, credentials: Credentials): Promise<RepositoryClient> {
     const auth = createAuth(credentials);
-    const getToken: GetToken = async (permissions) => {
+    const getToken: GetToken = async (permissions, otherName) => {
       try {
         const { token } = await auth({
           type: 'installation',
           installationId: job.installationId,
-          repositoryIds: [job.repository.id],
+          ...(otherName === undefined
+            ? { repositoryIds: [job.repository.id] }
+            : { repositoryNames: [otherName] }),
           permissions,
         });
         return token;
@@ -98,6 +112,23 @@ export class RepositoryClient {
    */
   async connectWriter(): Promise<Octokit> {
     return this.#createOctokit(await this.#getToken(WRITE_PERMISSIONS));
+  }
+
+  /**
+   * Connects to another repository of the same owner, only to read its files.
+   *
+   * @returns Undefined when it doesn't exist or the app isn't installed there.
+   */
+  async connectReader(name: string): Promise<RepositoryAccess | undefined> {
+    try {
+      const octokit = this.#createOctokit(await this.#getToken(READ_PERMISSIONS, name));
+      return { octokit, repository: { owner: this.repository.owner, repo: name } };
+    } catch (error) {
+      if (error instanceof Error && 'status' in error && error.status === 422) {
+        return undefined;
+      }
+      throw error;
+    }
   }
 
   #createOctokit(token: string): Octokit {
