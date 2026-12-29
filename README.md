@@ -95,7 +95,9 @@ With `required: true`, a pull request that changes a workflow, an action or the 
 
 ## How it works
 
-One Cloudflare Worker receives the webhooks, checks their signature and puts a job on a queue. The same Worker takes the jobs from the queue, reads the files through GitHub's API and checks them with [`@actions-fyi/actions-lock`](https://github.com/actions-fyi/actions-lock-ts). It runs no code from the repository, and stores nothing but the jobs in the queue.
+One Cloudflare Worker receives the webhooks, checks their signature and puts a job on a queue. The same Worker takes the jobs from the queue, reads the files through GitHub's API and checks them with [`@actions-fyi/actions-lock`](https://github.com/actions-fyi/actions-lock-ts). It runs no code from the repository, and stores nothing but the jobs in the queue and its logs.
+
+Cloudflare keeps the logs for up to seven days. They name the installation, the repository and the commit by ID, how each job went, and errors. Requests aren't logged, so no IP addresses are stored. For an error while answering a request, Cloudflare's [Issues](https://developers.cloudflare.com/workers/observability/issues/) also keeps the URL without its query string, the sender's country and its user agent.
 
 At most 10 jobs run at once. A job that has to wait, for example for GitHub's rate limit, goes back into the queue with a delay, so nothing runs in the meantime. Cloudflare's [rate limiter](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) counts the jobs of each installation. It's approximate and counts separately in each Cloudflare location. The limits are in `cloudflare.config.ts`.
 
