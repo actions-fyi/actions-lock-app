@@ -58,7 +58,7 @@ An unknown key or value fails the check.
 
 ### Require a lockfile
 
-With `required: true`, a pull request that changes a workflow, an action or the lockfile fails while the repository has no lockfile, also in a merge queue. The check shows the first lockfile as a diff, along with the lines in workflows that have to change. Other pull requests still pass, so that turning this on doesn't stop all work. The check only stops a merge if a ruleset requires it.
+With `required: true`, a pull request that changes a workflow, an action or the lockfile fails while the repository has no lockfile, also in a merge queue. The check shows the first lockfile as a diff, along with the lines in workflows that have to change. Other pull requests still pass, so that turning this on doesn't stop all work. The check only stops a merge if a ruleset requires it. `mode: off` still turns the whole app off, and with it this check.
 
 ## How it works
 
