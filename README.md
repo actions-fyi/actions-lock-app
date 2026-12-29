@@ -4,7 +4,7 @@ A GitHub App that keeps [GitHub Actions lockfiles](https://docs.github.com/actio
 
 The hosted app has a website at [lock.actions.fyi](https://lock.actions.fyi), where it's called Actions Lock Bot. The website isn't part of this repository, and a deployment of your own doesn't need it.
 
-**In development:** the app isn't available to install yet.
+To use it, [install the app on GitHub](https://github.com/apps/actions-lock) and choose your repositories.
 
 ## What it checks
 
