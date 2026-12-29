@@ -54,8 +54,8 @@ describe('the config', () => {
       migrateLocalActions: false,
       ignoreLocalActions: false,
     };
-    expect(parseConfig(undefined, CONFIG)).toEqual({ mode: 'fix', lock });
-    expect(parseConfig('# nothing yet\n', CONFIG)).toEqual({ mode: 'fix', lock });
+    expect(parseConfig(undefined, CONFIG)).toEqual({ mode: 'fix', required: false, lock });
+    expect(parseConfig('# nothing yet\n', CONFIG)).toEqual({ mode: 'fix', required: false, lock });
   });
 
   it('changes what it names', () => {

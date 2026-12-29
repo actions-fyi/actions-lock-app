@@ -131,6 +131,18 @@ export function fixed({ sha, html_url: url }: FixCommit): CheckResult {
   );
 }
 
+/** The failure of a repository that must have a lockfile but has none, with the one it needs. */
+export function missing(report: CheckResult): CheckResult {
+  const reason =
+    'This repository has to have a lockfile, but there is none yet. The organization or the config file requires it.';
+  return {
+    ...report,
+    conclusion: 'failure',
+    title: 'The required lockfile is missing',
+    summary: `${reason}\n\n${report.summary}`,
+  };
+}
+
 /** Adds why the app left a correction to people. */
 export function uncommitted(result: CheckResult, reason: string): CheckResult {
   const sentence = `The app didn’t commit this itself, because ${escapeMarkdown(reason.slice(0, MAX_REASON_LENGTH))}.`;

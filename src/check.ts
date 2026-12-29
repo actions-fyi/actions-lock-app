@@ -12,7 +12,8 @@ import { ConfigError, parseConfig, type Config } from './config.ts';
 import type { RepositoryClient } from './github.ts';
 import type { Job } from './job.ts';
 import { affectsLockfile, isWorkflow, WORKFLOWS_DIRECTORY } from './paths.ts';
-import { failure, neutral, reportOf, success, type CheckResult } from './report.ts';
+import { readProperties, type Properties } from './properties.ts';
+import { failure, missing, neutral, reportOf, success, type CheckResult } from './report.ts';
 
 /** GitHub left questions open that a later attempt may answer. */
 export class UnansweredError extends Error {
@@ -27,14 +28,17 @@ export interface Checked {
   readonly obstacle?: string;
 }
 
+/** Where a deployment looks for its settings. */
+export type ConfigSources = Pick<Env, 'CONFIG_PATH' | 'PROPERTY_PREFIX'>;
+
 const PAGE_SIZE = 100;
 /** GitHub lists no more than 3,000 files of a pull request. */
 const MAX_PAGES = 30;
 /** GitHub lists no more files than this in a comparison. */
 const MAX_COMPARED_FILES = 300;
 
-/** Reads the config of the default branch, so that a pull request can't relax it. */
-export async function readConfig(
+/** Reads the config file of the default branch, so that a pull request can't relax it. */
+async function readConfigFile(
   client: RepositoryClient,
   path: string,
 ): Promise<Config | ConfigError> {
@@ -49,6 +53,42 @@ export async function readConfig(
     }
     throw error;
   }
+}
+
+/**
+ * Puts the organization's properties over the config file. A required lockfile
+ * comes first: neither of them can turn the check off or allow gaps then.
+ */
+function combine(file: Config, { required, mode, onboard }: Properties): Config {
+  const isRequired = file.required || required === true;
+  const chosenMode = mode ?? file.mode;
+  return {
+    mode: isRequired && chosenMode === 'off' ? 'report' : chosenMode,
+    required: isRequired,
+    lock: { ...file.lock, onboard: isRequired || (onboard ?? file.lock.onboard ?? true) },
+  };
+}
+
+/** Reads the settings that apply to a job, from the custom properties and the config file. */
+export async function readConfig(
+  client: RepositoryClient,
+  job: Job,
+  { CONFIG_PATH, PROPERTY_PREFIX }: ConfigSources,
+): Promise<Config | ConfigError> {
+  const [properties, file] = await Promise.all([
+    readProperties(client, job, PROPERTY_PREFIX),
+    readConfigFile(client, CONFIG_PATH),
+  ]);
+  if (properties instanceof ConfigError) {
+    return properties;
+  }
+  if (file instanceof ConfigError) {
+    // The organization turned the app off, so a mistake in the file doesn't matter.
+    return properties.mode === 'off' && !properties.required
+      ? combine(parseConfig(undefined, CONFIG_PATH), properties)
+      : file;
+  }
+  return combine(file, properties);
 }
 
 /** A renamed file counts under both of its names. */
@@ -218,6 +258,7 @@ export async function checkLockfile(
   }
 
   const files = new CommitFiles(client, headSha);
+  let isFirst = false;
   const paths = (await files.list(WORKFLOWS_DIRECTORY)).map(
     (name) => `${WORKFLOWS_DIRECTORY}/${name}`,
   );
@@ -229,7 +270,8 @@ export async function checkLockfile(
     const isInUse =
       changed?.includes(LOCKFILE_PATH) ||
       (await new CommitFiles(client, 'HEAD').read(LOCKFILE_PATH)) !== undefined;
-    if (!isInUse) {
+    isFirst = !isInUse && config.required;
+    if (!isInUse && !isFirst) {
       return {
         result: neutral(
           'There is no lockfile yet',
@@ -238,7 +280,7 @@ export async function checkLockfile(
       };
     }
     // Neither side of the comparison has a lockfile, so nothing would be checked.
-    if (changed && !changed.includes(LOCKFILE_PATH)) {
+    if (!isFirst && changed && !changed.includes(LOCKFILE_PATH)) {
       return {
         result: failure(
           'This branch has no lockfile yet',
@@ -249,7 +291,7 @@ export async function checkLockfile(
   }
 
   const result = await attempt(client, async () =>
-    change
+    change && !isFirst
       ? await lockChange(client, files, change, config)
       : await lock(files, client.library, config.lock),
   );
@@ -271,6 +313,14 @@ export async function checkLockfile(
   // The branch of a merge queue takes no commits.
   const { changes, obstacle, older } = result;
   const report = reportOf(result, new Map(texts), older);
+  if (isFirst) {
+    return {
+      result: missing(report),
+      ...(pullNumber !== undefined && {
+        obstacle: 'the first lockfile locks every action, not only what this pull request changes',
+      }),
+    };
+  }
   if (!changes.size || pullNumber === undefined) {
     return { result: report };
   }

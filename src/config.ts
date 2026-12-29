@@ -1,10 +1,13 @@
 import type { LockOptions } from '@actions-fyi/actions-lock';
 import { parse, YAMLError } from 'yaml';
 
-export type Mode = 'fix' | 'report' | 'off';
+export const MODES = ['fix', 'report', 'off'] as const;
+export type Mode = (typeof MODES)[number];
 
 export interface Config {
   readonly mode: Mode;
+  /** Whether the check fails when the repository has workflows but no lockfile. */
+  readonly required: boolean;
   readonly lock: LockOptions;
 }
 
@@ -13,7 +16,7 @@ export class ConfigError extends Error {
   override readonly name = 'ConfigError';
 }
 
-const BOOLEANS = [true, false] as const;
+export const BOOLEANS = [true, false] as const;
 
 function isMapping(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -59,7 +62,8 @@ export function parseConfig(text: string | undefined, path: string): Config {
   };
 
   const config: Config = {
-    mode: setting('mode', ['fix', 'report', 'off'], 'fix'),
+    mode: setting('mode', MODES, 'fix'),
+    required: setting('required', BOOLEANS, false),
     lock: {
       onboard: setting('onboard', BOOLEANS, true),
       narrow: setting('narrow', BOOLEANS, true),

@@ -32,6 +32,8 @@ interface Deployment {
   readonly limitNamespace: string;
   /** The file in each repository that holds its settings for the app. */
   readonly configPath: string;
+  /** What the names of the custom properties start with that an organization can set. */
+  readonly propertyPrefix: string;
 }
 
 const LIVE: Deployment = {
@@ -40,6 +42,7 @@ const LIVE: Deployment = {
   failedJobQueue: 'actions-lock-failed-jobs',
   limitNamespace: '6417192',
   configPath: '.github/actions-lock.yml',
+  propertyPrefix: 'actions-lockfile',
 };
 
 /** The app that the live test deploys before each merge. The README describes it. */
@@ -49,6 +52,7 @@ const TEST: Deployment = {
   failedJobQueue: 'actions-lock-test-failed-jobs',
   limitNamespace: '6417193',
   configPath: '.github/actions-lock-test.yml',
+  propertyPrefix: 'actions-lock-test',
 };
 
 /** The mode of `cf build` and `cf deploy` that selects the test app. Vitest's own is `test`. */
@@ -73,7 +77,7 @@ function readDomains(): string[] {
 }
 
 function configure(deployment: Deployment) {
-  const { name, jobQueue, failedJobQueue, limitNamespace, configPath } = deployment;
+  const { name, jobQueue, failedJobQueue, limitNamespace, configPath, propertyPrefix } = deployment;
   return {
     name,
     entrypoint,
@@ -95,6 +99,7 @@ function configure(deployment: Deployment) {
         simple: { limit: JOBS_PER_MINUTE, period: 60 },
       }),
       CONFIG_PATH: bindings.text(configPath),
+      PROPERTY_PREFIX: bindings.text(propertyPrefix),
       // Lets the live test see when a new version answers.
       VERSION: bindings.versionMetadata(),
       // The secrets are in src/secrets.ts: declared here, they would block the first deployment.
