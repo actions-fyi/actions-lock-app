@@ -41,6 +41,8 @@ interface FakeOptions {
   readonly name?: string;
   /** The files of the organization's `.github` repository. The app can't reach it when absent. */
   readonly organization?: Files;
+  /** Whether it is public or private. */
+  readonly visibility?: string;
   /** The values of the custom properties. */
   readonly properties?: Readonly<Record<string, string | readonly string[] | null>>;
   /** Whether the app may write the lockfile. */
@@ -161,6 +163,13 @@ export class FakeGitHub {
               : { repository: { object: this.#object(expression, variables['repo'] ?? '') } },
         });
       }),
+      http.get(repository, () =>
+        HttpResponse.json({
+          visibility: this.#options.visibility ?? 'public',
+          fork: false,
+          language: null,
+        }),
+      ),
       http.get(`${repository}/properties/values`, () =>
         HttpResponse.json(
           Object.entries(this.#options.properties ?? {}).map(([name, value]) => ({

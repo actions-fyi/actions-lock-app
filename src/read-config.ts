@@ -1,14 +1,20 @@
 import { CommitFiles, UnreadableFileError } from './commit-files.ts';
 import { combine, ConfigError, parseConfig, type Config, type Settings } from './config.ts';
+import {
+  asksForDetails,
+  findProperty,
+  propertyNamesIn,
+  type Details,
+  type Properties,
+} from './filter.ts';
 import type { RepositoryAccess, RepositoryClient } from './github.ts';
 import type { Job } from './job.ts';
 import {
   ORG_REPOSITORY,
   orgPathOf,
   parseOrgConfig,
-  propertyNamesIn,
   settingsFor,
-  type Properties,
+  type OrgConfig,
 } from './org-config.ts';
 
 type Parse<T> = (text: string | undefined, path: string) => T;
@@ -44,6 +50,23 @@ async function readProperties(
   return new Map(data.map(({ property_name: name, value }) => [name, value]));
 }
 
+async function readDetails({ octokit, repository }: RepositoryAccess): Promise<Details> {
+  const { data } = await octokit.request('GET /repos/{owner}/{repo}', repository);
+  const { visibility = data.private ? 'private' : 'public', fork, language } = data;
+  return { visibility, fork, language };
+}
+
+/** Reads the organization's rules, whose filters have to be about its own repositories. */
+async function readRules(
+  files: CommitFiles,
+  configPath: string,
+  { repository: { owner } }: Job,
+): Promise<OrgConfig | ConfigError> {
+  return await readFile(files, orgPathOf(configPath), (text, path) =>
+    parseOrgConfig(text, path, owner),
+  );
+}
+
 function isOrgRepository({ repository }: Job): boolean {
   return repository.name.toLowerCase() === ORG_REPOSITORY;
 }
@@ -59,7 +82,7 @@ async function readOrgSettings(
     return {};
   }
   const files = new CommitFiles(access, 'HEAD');
-  const rules = await readFile(files, orgPathOf(configPath), parseOrgConfig);
+  const rules = await readRules(files, configPath, job);
   if (rules instanceof ConfigError) {
     // Its repository may be private, while the check is public. So the mistake
     // itself is only named in a pull request there.
@@ -68,10 +91,16 @@ async function readOrgSettings(
       { cause: rules },
     );
   }
-  const properties = propertyNamesIn(rules).length
-    ? await readProperties(client, job)
-    : new Map<string, never>();
-  return settingsFor(rules, job.repository.name, properties);
+  const filters = rules.map(({ filter }) => filter);
+  const [details, properties] = await Promise.all([
+    filters.some(asksForDetails) ? readDetails(client) : undefined,
+    filters.flatMap(propertyNamesIn).length ? readProperties(client, job) : undefined,
+  ]);
+  return settingsFor(rules, {
+    name: `${job.repository.owner}/${job.repository.name}`,
+    ...(details && { details }),
+    ...(properties && { properties }),
+  });
 }
 
 /**
@@ -124,7 +153,7 @@ export async function reviewConfigs(
   const own = isChanged(configPath) ? await readFile(files, configPath, parseConfig) : undefined;
   const rules =
     isOrgRepository(job) && isChanged(orgPath)
-      ? await readFile(files, orgPath, parseOrgConfig)
+      ? await readRules(files, configPath, job)
       : undefined;
   const mistake = [own, rules].find((read) => read instanceof ConfigError);
   if (mistake) {
@@ -133,11 +162,16 @@ export async function reviewConfigs(
   if (!own && !rules) {
     return undefined;
   }
-  const names = rules && !(rules instanceof ConfigError) ? propertyNamesIn(rules) : [];
+  const names =
+    rules && !(rules instanceof ConfigError)
+      ? rules.flatMap(({ filter }) => propertyNamesIn(filter))
+      : [];
   if (!names.length) {
     return { doubtful: [] };
   }
   // The list of the organization's properties would need a further permission.
   const properties = await readProperties(client, job);
-  return { doubtful: names.filter((name) => !properties.has(name)) };
+  return {
+    doubtful: [...new Set(names)].filter((name) => findProperty(properties, name) === undefined),
+  };
 }
