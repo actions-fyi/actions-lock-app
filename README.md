@@ -195,6 +195,8 @@ The GitHub App needs these settings:
 
 - **Webhook URL:** `https://<address>/webhook`
 - **Repository permissions:** Checks (read and write), Contents (read), Pull requests (read), Single file (read and write) with the path `.github/workflows/actions.lock`, Workflows (read and write)
-- **Events:** Pull request, Push, Check run
+- **Events:** Pull request, Push
+
+Leave the event Check run off, or GitHub sends one for every check of every app. According to [GitHub's documentation](https://docs.github.com/en/webhooks/webhook-events-and-payloads#check_run), a press on **Re-run** reaches the app anyway, because it may write checks. Check suite and installation events also arrive unasked, and the app ignores them.
 
 Merge queues need no further event or permission. Their temporary branches arrive as pushes.
