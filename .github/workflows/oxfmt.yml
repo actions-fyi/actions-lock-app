@@ -22,3 +22,4 @@ jobs:
     permissions:
       contents: read # Check the repository out
     uses: actions-fyi/shared-workflows/.github/workflows/_oxfmt.yml@v17.3.0
+# A comment to test the app
