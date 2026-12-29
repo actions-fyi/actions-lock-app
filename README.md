@@ -64,20 +64,21 @@ An organization or user account can set all of this in one place, in the file `.
 rules:
   - settings:
       mode: report
-  - match:
-      properties:
-        team: [core, infra]
-      repositories: ['*', '!sandbox-*']
+  - match: visibility:private props.team:core,infra -repo:octo/sandbox-*
     settings:
       mode: fix
       required: true
 ```
 
 - **`settings`** takes the keys above.
-- **`match`** says which repositories the rule applies to. Without it, the rule applies to all of them. Otherwise every condition has to match:
-  - `visibility` is `public`, `private` or `internal`, or a list of them.
-  - `properties` compares any [custom properties](https://docs.github.com/en/organizations/managing-organization-settings/managing-custom-properties-for-repositories-in-your-organization) of the organization. Of several values, one has to match. A property without a value never matches.
-  - `repositories` compares the name without the owner. `*` stands for any text, and `!` excludes. Of the others, one has to match.
+- **`match`** says which repositories the rule applies to, in the filter syntax that GitHub has for [the repositories of a ruleset](https://docs.github.com/en/organizations/managing-organization-settings/creating-rulesets-for-repositories-in-your-organization). Without it, the rule applies to all of them. These qualifiers work:
+  - `visibility:` with `public`, `private` or `internal`
+  - `props.NAME:` with a value of the [custom property](https://docs.github.com/en/organizations/managing-organization-settings/managing-custom-properties-for-repositories-in-your-organization) NAME
+  - `fork:` with `true` or `false`
+  - `language:` with the repository's main language
+  - `repo:` with the repository and its owner. Other than in GitHub's syntax, `*` stands for any text.
+- All terms of a filter have to match. A comma means "or" between values, `-` before a term means "not", and quotes hold a value with spaces. For an "or" between terms, add another rule. Upper and lower case don't matter.
+- Any other qualifier is a mistake, so that no rule silently matches too much or nothing.
 - The file can hold up to 100 rules and 50,000 characters. More count as a mistake.
 - If several rules apply, the later one wins, one setting at a time.
 - The rules win over the file in the repository, which decides what they leave open. If a rule sets `required: true`, the repository can't get around it: `mode: off` works like `report`, and `onboard: false` has no effect.

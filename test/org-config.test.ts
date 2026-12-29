@@ -3,9 +3,10 @@ import { env } from 'cloudflare:workers';
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { ConfigError } from '../src/config.ts';
+import type { Subject } from '../src/filter.ts';
 import worker from '../src/index.ts';
 import type { Job } from '../src/job.ts';
-import { orgPathOf, parseOrgConfig, settingsFor, type Subject } from '../src/org-config.ts';
+import { orgPathOf, parseOrgConfig, settingsFor } from '../src/org-config.ts';
 import { FakeGitHub, pullRequestJob, secrets, type FakeCheckRun } from './fake-github.ts';
 import { network } from './setup.ts';
 
@@ -17,8 +18,7 @@ const FILES = {
     'on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make\n',
 };
 const REQUIRED = 'rules:\n  - settings: { required: true }\n';
-const FILTERED =
-  'rules:\n  - match: { properties: { tier: [1, 2] } }\n    settings: { required: true }\n';
+const FILTERED = 'rules:\n  - match: props.tier:1,2\n    settings: { required: true }\n';
 const MISSING = { conclusion: 'failure', output: { title: 'The required lockfile is missing' } };
 
 interface Result {
@@ -42,8 +42,11 @@ async function run(
   return { run: github.checkRuns[0], isDone: explicitAcks.length > 0 };
 }
 
-function settings(text: string, subject: Partial<Subject> = {}): unknown {
-  return settingsFor(parseOrgConfig(text, ORG_CONFIG), { name: 'demo', ...subject });
+/** Whether a filter matches a repository of octo. */
+function isMatch(filter: string, subject: Partial<Subject> = {}): boolean {
+  const text = `rules:\n  - match: ${JSON.stringify(filter)}\n    settings: { required: true }`;
+  const rules = parseOrgConfig(text, ORG_CONFIG, 'Octo');
+  return settingsFor(rules, { name: 'octo/demo', ...subject }).required === true;
 }
 
 describe('the rules of an organization', () => {
@@ -52,81 +55,110 @@ describe('the rules of an organization', () => {
   });
 
   it.each([
-    ['*', 'demo', true],
-    ['demo', 'Demo', true],
-    ['demo', 'demos', false],
-    ['demo-*', 'demo', false],
-    ['*-app', 'my-app', true],
-    ['a*a', 'a', false],
-    ['a*b*c', 'a-b-b-c', true],
-    ['a*b*c', 'a-c-b', false],
-    ['["*", "!demo"]', 'demo', false],
-    ['["!demo"]', 'other', true],
-    ['["!de*", demo]', 'demo', false],
-  ])('match the repositories %s with %s: %s', (patterns, name, isMatch) => {
-    const list = patterns.startsWith('[') ? patterns : `'${patterns}'`;
-    const text = `rules:\n  - match: { repositories: ${list} }\n    settings: { required: true }`;
-    expect(settings(text, { name })).toEqual(isMatch ? { required: true } : {});
+    ['repo:octo/*', 'demo', true],
+    ['repo:octo/demo', 'Demo', true],
+    ['repo:octo/demo', 'demos', false],
+    ['repo:octo/demo-*', 'demo', false],
+    ['repo:octo/*-app', 'my-app', true],
+    ['repo:octo/a*a', 'a', false],
+    ['repo:octo/a*b*c', 'a-b-b-c', true],
+    ['repo:octo/a*b*c', 'a-c-b', false],
+    ['repo:octo/other,octo/demo', 'demo', true],
+    ['-repo:octo/demo', 'demo', false],
+    ['-repo:octo/a* -repo:octo/b*', 'demo', true],
+    ['-repo:octo/a* -repo:octo/b*', 'beta', false],
+    ['repo:octo/de* -repo:octo/demo', 'demo', false],
+  ])('match the names in %s with %s: %s', (filter, name, expected) => {
+    expect(isMatch(filter, { name: `octo/${name}` })).toBe(expected);
   });
 
   it.each<[string, NonNullable<Subject['properties']>, boolean]>([
-    ['{ setup: true }', new Map([['setup', 'true']]), true],
-    ['{ setup: true }', new Map([['setup', 'false']]), false],
-    ['{ setup: true }', new Map([['setup', null]]), false],
-    ['{ setup: true }', new Map(), false],
-    ['{ team: [core, infra] }', new Map([['team', 'infra']]), true],
-    ['{ team: core }', new Map([['team', ['docs', 'core']]]), true],
-    ['{ setup: true, team: core }', new Map([['setup', 'true']]), false],
-  ])('match the properties %s', (properties, actual, isMatch) => {
-    const text = `rules:\n  - match: { properties: ${properties} }\n    settings: { mode: off }`;
-    expect(settings(text, { properties: actual })).toEqual(isMatch ? { mode: 'off' } : {});
+    ['props.setup:true', new Map([['setup', 'true']]), true],
+    ['props.setup:true', new Map([['setup', 'false']]), false],
+    ['props.setup:true', new Map([['setup', null]]), false],
+    ['props.setup:true', new Map(), false],
+    ['-props.setup:true', new Map(), true],
+    ['props.team:core,infra', new Map([['team', 'infra']]), true],
+    ['PROPS.Team:Core', new Map([['team', 'core']]), true],
+    ['props.team:core', new Map([['team', ['docs', 'core']]]), true],
+    ['-props.team:core', new Map([['team', ['docs', 'core']]]), false],
+    ['props.team:"new infra",docs', new Map([['team', 'new infra']]), true],
+    ['props.team:"a,b"', new Map([['team', 'a']]), false],
+    ['  props.setup:true   props.team:core ', new Map([['setup', 'true']]), false],
+  ])('match the properties in %s', (filter, properties, expected) => {
+    expect(isMatch(filter, { properties })).toBe(expected);
+  });
+
+  it.each([
+    ['visibility:private', true],
+    ['visibility:public,internal', false],
+    ['-visibility:public', true],
+    ['fork:true', false],
+    ['language:TypeScript', true],
+    ['visibility:private -language:java', true],
+    ['visibility:private -language:typescript', false],
+  ])('match the details in %s: %s', (filter, expected) => {
+    const details = { visibility: 'private', fork: false, language: 'TypeScript' };
+    expect(isMatch(filter, { details })).toBe(expected);
+  });
+
+  it.each([
+    '',
+    ' ',
+    'private',
+    'visibility:',
+    'visibility: private',
+    'visibility:secret',
+    'visibility:private,secret',
+    'fork:only',
+    'stars:>10',
+    'archived:true',
+    'fork:true OR visibility:private',
+    '(fork:true)',
+    'NOT fork:true',
+    '--fork:true',
+    'visibility:public visibility:private',
+    'repo:demo',
+    'repo:other/demo',
+    'repo:octo/[ab]',
+    'props.:true',
+    'props.my.team:core',
+    'props.team:"core',
+    'props.team:core,',
+  ])('refuse the filter %j', (filter) => {
+    expect(() => isMatch(filter)).toThrow(ConfigError);
   });
 
   it('are limited', () => {
     const rules = (count: number) => `rules:\n${'  - settings: { mode: fix }\n'.repeat(count)}`;
-    expect(parseOrgConfig(rules(100), ORG_CONFIG)).toHaveLength(100);
-    expect(() => parseOrgConfig(rules(101), ORG_CONFIG)).toThrow('more than 100 rules');
+    expect(parseOrgConfig(rules(100), ORG_CONFIG, 'octo')).toHaveLength(100);
+    expect(() => parseOrgConfig(rules(101), ORG_CONFIG, 'octo')).toThrow('more than 100 rules');
     const long = `# ${'x'.repeat(50_000)}\n${rules(1)}`;
-    expect(() => parseOrgConfig(long, ORG_CONFIG)).toThrow('longer than 50000 characters');
-  });
-
-  it('match the visibility', () => {
-    const text =
-      'rules:\n  - match: { visibility: [private, internal] }\n    settings: { mode: off }';
-    expect(settings(text, { visibility: 'private' })).toEqual({ mode: 'off' });
-    expect(settings(text, { visibility: 'public' })).toEqual({});
+    expect(() => parseOrgConfig(long, ORG_CONFIG, 'octo')).toThrow('longer than 50000 characters');
   });
 
   it('let a later one win, one setting at a time', () => {
     const text =
       'rules:\n  - settings: { mode: report, narrow: false }\n  - settings: { mode: fix }';
-    expect(settings(text)).toEqual({ mode: 'fix', narrow: false });
+    expect(settingsFor(parseOrgConfig(text, ORG_CONFIG, 'octo'), { name: 'octo/demo' })).toEqual({
+      mode: 'fix',
+      narrow: false,
+    });
   });
 
   it.each([
     'rule: []',
     'rules: { settings: { mode: fix } }',
     'rules: [text]',
-    'rules: [{ match: { repositories: demo } }]',
+    'rules: [{ match: "fork:true" }]',
     'rules: [{ settings: {} }]',
     'rules: [{ settings: { mode: fixx } }]',
     'rules: [{ settings: { mood: fix } }]',
     'rules: [{ filter: {}, settings: { mode: fix } }]',
-    'rules: [{ match: {}, settings: { mode: fix } }]',
     'rules: [{ match: , settings: { mode: fix } }]',
-    'rules: [{ match: { repository: demo }, settings: { mode: fix } }]',
-    'rules: [{ match: { visibility: secret }, settings: { mode: fix } }]',
-    'rules: [{ match: { visibility: }, settings: { mode: fix } }]',
-    'rules: [{ match: { repositories: [] }, settings: { mode: fix } }]',
-    'rules: [{ match: { repositories: octo/demo }, settings: { mode: fix } }]',
-    'rules: [{ match: { repositories: ["!"] }, settings: { mode: fix } }]',
-    'rules: [{ match: { repositories: "[ab]" }, settings: { mode: fix } }]',
-    'rules: [{ match: { properties: {} }, settings: { mode: fix } }]',
-    'rules: [{ match: { properties: { "my team": a } }, settings: { mode: fix } }]',
-    'rules: [{ match: { properties: { team: } }, settings: { mode: fix } }]',
-    'rules: [{ match: { properties: { team: { is: a } } }, settings: { mode: fix } }]',
+    'rules: [{ match: { visibility: private }, settings: { mode: fix } }]',
   ])('refuse %j', (text) => {
-    expect(() => parseOrgConfig(text, ORG_CONFIG)).toThrow(ConfigError);
+    expect(() => parseOrgConfig(text, ORG_CONFIG, 'octo')).toThrow(ConfigError);
   });
 });
 
@@ -143,7 +175,7 @@ describe('a job in an organization with rules', () => {
     const organization = {
       [ORG_CONFIG]: `rules:
   - settings: { required: true }
-  - match: { visibility: private, properties: { setup: false } }
+  - match: 'visibility:private props.setup:false'
     settings: { mode: off, required: false }
 `,
     };
@@ -235,7 +267,7 @@ describe('a pull request that changes a config file', () => {
 
   it('fails for a mistake in a filter, but only in the repository where rules apply', async () => {
     const head = {
-      [ORG_CONFIG]: 'rules: [{ match: { repositories: octo/demo }, settings: { mode: fix } }]',
+      [ORG_CONFIG]: 'rules: [{ match: "repo:other/demo", settings: { mode: fix } }]',
     };
     const options = { head, changed: [ORG_CONFIG] };
     expect((await run({ ...options, name: '.github' }, orgJob)).run).toMatchObject(wrong);

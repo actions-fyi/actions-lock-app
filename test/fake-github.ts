@@ -164,7 +164,11 @@ export class FakeGitHub {
         });
       }),
       http.get(repository, () =>
-        HttpResponse.json({ visibility: this.#options.visibility ?? 'public' }),
+        HttpResponse.json({
+          visibility: this.#options.visibility ?? 'public',
+          fork: false,
+          language: null,
+        }),
       ),
       http.get(`${repository}/properties/values`, () =>
         HttpResponse.json(
