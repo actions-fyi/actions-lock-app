@@ -234,6 +234,7 @@ describe('a job', () => {
         repository_ids: [42],
         permissions: { checks: 'write', contents: 'read', pull_requests: 'read' },
       },
+      { repositories: ['.github'], permissions: { contents: 'read' } },
     ]);
   });
 
@@ -269,7 +270,7 @@ describe('a fix', () => {
     expect(github.checkRuns).toMatchObject([
       { conclusion: 'neutral', output: { title: 'The lockfile was updated' } },
     ]);
-    expect(github.tokenRequests[1]).toEqual({
+    expect(github.tokenRequests.at(-1)).toEqual({
       repository_ids: [42],
       permissions: { single_file: 'write', workflows: 'write' },
     });
@@ -575,7 +576,8 @@ describe('a job that has to wait', () => {
     await run(github, { job, limiter: FULL });
     expect(send.mock.lastCall?.[0]).toEqual({ ...job, postponed: 2 });
     // The second time asks GitHub nothing.
-    expect(github.tokenRequests).toHaveLength(1);
+    // The second one was to look for the organization's rules.
+    expect(github.tokenRequests).toHaveLength(2);
     await run(github, { job });
     expect(github.checkRuns).toMatchObject([{ status: 'completed', conclusion: 'success' }]);
   });

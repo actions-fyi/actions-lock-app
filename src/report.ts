@@ -134,12 +134,23 @@ export function fixed({ sha, html_url: url }: FixCommit): CheckResult {
 /** The failure of a repository that must have a lockfile but has none, with the one it needs. */
 export function missing(report: CheckResult): CheckResult {
   const reason =
-    'This repository has to have a lockfile, but there is none yet. The config file requires it.';
+    'This repository has to have a lockfile, but there is none yet. The repository’s or the organization’s config requires it.';
   return {
     ...report,
     conclusion: 'failure',
     title: 'The required lockfile is missing',
     summary: `${reason}\n\n${report.summary}`,
+  };
+}
+
+/** Adds the custom properties in filters that may be misspelled. */
+export function doubting(result: CheckResult, names: readonly string[]): CheckResult {
+  const list = names.map(escapeMarkdown).join(', ');
+  const note = `**Warning:** this repository has no value for these custom properties, which the filters use: ${list}. Check that the names are right. A property that doesn’t exist matches no repository.`;
+  return {
+    ...result,
+    ...(result.conclusion === 'success' && { title: `${result.title}, but check the filters` }),
+    summary: `${note}\n\n${result.summary}`.slice(0, MAX_FIELD_LENGTH),
   };
 }
 

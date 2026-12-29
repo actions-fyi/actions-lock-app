@@ -1,10 +1,11 @@
 import { completeCheckRun, findOpenCheckRun, openCheckRun, type CheckRunId } from './check-run.ts';
-import { checkLockfile, readConfig } from './check.ts';
+import { checkCommit } from './check.ts';
 import { ConfigError } from './config.ts';
 import { commitLockfile } from './fix.ts';
 import { RepositoryClient } from './github.ts';
 import { heldSubject, subjectOf, type Job } from './job.ts';
 import { isCurrent, readOtherChecks, type OtherChecks } from './other-checks.ts';
+import { readConfig } from './read-config.ts';
 import { cancelled, failure, fixed, held, uncommitted, type CheckResult } from './report.ts';
 import { RETRY_DELAYS } from './settings.ts';
 
@@ -112,7 +113,7 @@ async function check(
     );
     return { outcome: 'superseded', requests: client.requests };
   }
-  const config = await readConfig(client, configPath);
+  const config = await readConfig(client, job, configPath);
   if (isOff(config)) {
     if (wasPutOff) {
       await cancel(client, job, 'The app was turned off for this repository.');
@@ -120,7 +121,7 @@ async function check(
     return { outcome: 'off', requests: client.requests };
   }
   const checkRun = await openCheckRun(client, job);
-  const { result, lockfile, obstacle } = await checkLockfile(client, job, config);
+  const { result, lockfile, obstacle } = await checkCommit(client, job, config, configPath);
   if (lockfile === undefined || config instanceof ConfigError || config.mode !== 'fix') {
     const isExplained = obstacle !== undefined && !(config instanceof ConfigError);
     const shown = isExplained && config.mode === 'fix' ? uncommitted(result, obstacle) : result;
@@ -161,7 +162,7 @@ export async function runJob(job: Job, env: JobEnv, enqueue: Enqueue): Promise<J
  */
 export async function announce(job: Job, env: JobEnv): Promise<boolean> {
   return await withClient(job, env, async (client) => {
-    if (isOff(await readConfig(client, env.CONFIG_PATH))) {
+    if (isOff(await readConfig(client, job, env.CONFIG_PATH))) {
       return false;
     }
     await openCheckRun(client, job, 'queued');

@@ -5,6 +5,8 @@ export interface Job {
     readonly id: number;
     readonly owner: string;
     readonly name: string;
+    /** Whether it belongs to a user account, which has no custom properties. */
+    readonly isPersonal?: boolean;
   };
   readonly headSha: string;
   /** Absent for a commit that belongs to no single pull request. */

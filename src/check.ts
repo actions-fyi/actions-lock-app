@@ -8,11 +8,20 @@ import {
   type LockResult,
 } from '@actions-fyi/actions-lock';
 import { CommitFiles, UnreadableFileError } from './commit-files.ts';
-import { ConfigError, parseConfig, type Config } from './config.ts';
+import { ConfigError, type Config } from './config.ts';
 import type { RepositoryClient } from './github.ts';
 import type { Job } from './job.ts';
 import { affectsLockfile, isWorkflow, WORKFLOWS_DIRECTORY } from './paths.ts';
-import { failure, missing, neutral, reportOf, success, type CheckResult } from './report.ts';
+import { reviewConfigs, type ConfigReview } from './read-config.ts';
+import {
+  doubting,
+  failure,
+  missing,
+  neutral,
+  reportOf,
+  success,
+  type CheckResult,
+} from './report.ts';
 
 /** GitHub left questions open that a later attempt may answer. */
 export class UnansweredError extends Error {
@@ -32,24 +41,6 @@ const PAGE_SIZE = 100;
 const MAX_PAGES = 30;
 /** GitHub lists no more files than this in a comparison. */
 const MAX_COMPARED_FILES = 300;
-
-/** Reads the config of the default branch, so that a pull request can't relax it. */
-export async function readConfig(
-  client: RepositoryClient,
-  path: string,
-): Promise<Config | ConfigError> {
-  try {
-    return parseConfig(await new CommitFiles(client, 'HEAD').read(path), path);
-  } catch (error) {
-    if (error instanceof ConfigError) {
-      return error;
-    }
-    if (error instanceof UnreadableFileError) {
-      return new ConfigError(error.message, { cause: error });
-    }
-    throw error;
-  }
-}
 
 /** A renamed file counts under both of its names. */
 function pathsOf(file: {
@@ -196,21 +187,42 @@ function tooManyRequests(): CheckResult {
 }
 
 /**
- * Checks the lockfile of the job's commit. It changes nothing.
+ * Checks the lockfile of the job's commit, and the config files that the change
+ * contains. It changes nothing.
  *
  * @throws {UnansweredError} when a later attempt may give an answer.
  */
-export async function checkLockfile(
+export async function checkCommit(
   client: RepositoryClient,
   job: Job,
   config: Config | ConfigError,
+  configPath: string,
+): Promise<Checked> {
+  const change = await changeOf(client, job);
+  const review = change && (await reviewConfigs(client, job, configPath, change.paths));
+  if (review?.mistake) {
+    return { result: failure('The config has a mistake', review.mistake.message) };
+  }
+  const checked = await checkLockfile(client, job, config, change, review);
+  return review?.doubtful.length
+    ? { ...checked, result: doubting(checked.result, review.doubtful) }
+    : checked;
+}
+
+async function checkLockfile(
+  client: RepositoryClient,
+  job: Job,
+  config: Config | ConfigError,
+  change: Change | undefined,
+  review: ConfigReview | undefined,
 ): Promise<Checked> {
   const { headSha, pullNumber } = job;
-  const change = await changeOf(client, job);
   const changed = change?.paths;
   if (changed && !changed.some(affectsLockfile)) {
     return {
-      result: success('Nothing to check', 'No workflow, action or lockfile changes here.'),
+      result: review
+        ? success('The config is correct', 'It applies once it is on the default branch.')
+        : success('Nothing to check', 'No workflow, action or lockfile changes here.'),
     };
   }
   if (config instanceof ConfigError) {

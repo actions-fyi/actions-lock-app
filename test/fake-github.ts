@@ -37,6 +37,12 @@ interface FakeOptions {
   readonly base?: Files;
   /** The paths the pull request changes. */
   readonly changed?: readonly string[];
+  /** Its name. */
+  readonly name?: string;
+  /** The files of the organization's `.github` repository. The app can't reach it when absent. */
+  readonly organization?: Files;
+  /** The values of the custom properties. */
+  readonly properties?: Readonly<Record<string, string | readonly string[] | null>>;
   /** Whether the app may write the lockfile. */
   readonly canWrite?: boolean;
   /** What differs from an open pull request of the same repository. */
@@ -83,10 +89,13 @@ export class FakeGitHub {
     this.#options = options;
   }
 
-  #object(expression: string): unknown {
+  #object(expression: string, name: string): unknown {
     const [revision, path = ''] = expression.split(':');
-    const { main, base = main, head } = this.#options;
-    const files = (revision === 'HEAD' ? main : revision === BASE_SHA ? base : head) ?? {};
+    const { main, base = main, head, organization, name: ownName = 'demo' } = this.#options;
+    const files =
+      name !== ownName
+        ? (organization ?? {})
+        : ((revision === 'HEAD' ? main : revision === BASE_SHA ? base : head) ?? {});
     const text = files[path];
     if (text !== undefined) {
       return { text, isTruncated: false };
@@ -102,13 +111,23 @@ export class FakeGitHub {
   }
 
   get handlers(): readonly HttpHandler[] {
-    const repository = `${API}/repos/octo/demo`;
+    const repository = `${API}/repos/octo/${this.#options.name ?? 'demo'}`;
     return [
       http.post(`${API}/app/installations/7/access_tokens`, async ({ request }) => {
         const body = (await request.json()) as {
           readonly permissions: Readonly<Record<string, string>>;
+          readonly repositories?: readonly string[];
         };
         this.tokenRequests.push(body);
+        if (body.repositories && !this.#options.organization) {
+          return HttpResponse.json(
+            {
+              message:
+                'There is at least one repository that does not exist or is not accessible to the parent installation.',
+            },
+            { status: 422 },
+          );
+        }
         if (body.permissions['single_file'] && !this.#options.canWrite) {
           return HttpResponse.json(
             { message: 'The permissions requested are not granted to this installation.' },
@@ -139,9 +158,17 @@ export class FakeGitHub {
           data:
             expression === undefined
               ? answerQuery(actions ?? {}, variables)
-              : { repository: { object: this.#object(expression) } },
+              : { repository: { object: this.#object(expression, variables['repo'] ?? '') } },
         });
       }),
+      http.get(`${repository}/properties/values`, () =>
+        HttpResponse.json(
+          Object.entries(this.#options.properties ?? {}).map(([name, value]) => ({
+            property_name: name,
+            value,
+          })),
+        ),
+      ),
       http.get(`${repository}/pulls/5/files`, ({ request }) => {
         const query = new URL(request.url).searchParams;
         const size = Number(query.get('per_page'));
