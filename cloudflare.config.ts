@@ -79,10 +79,14 @@ function configure(deployment: Deployment) {
     entrypoint,
     compatibilityDate: '2026-12-17',
     domains: readDomains(),
+    // The app's own log lines say how each job went and name no person. Invocation logs would add
+    // the headers of every request, with the sender's IP address. Issues groups the errors, and
+    // keeps no IP address either.
     observability: {
       enabled: true,
-      logs: { enabled: true },
-      traces: { enabled: true, headSamplingRate: 0.05 },
+      logs: { enabled: true, invocationLogs: false },
+      traces: { enabled: false },
+      issues: { enabled: true },
     },
     env: {
       JOBS: bindings.queue<Job>({ name: jobQueue }),
