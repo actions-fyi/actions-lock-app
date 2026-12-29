@@ -149,6 +149,23 @@ describe('the version', () => {
   });
 });
 
+describe('the start page', () => {
+  const open = (url: string): Promise<Response> =>
+    worker.fetch(new Request<unknown, IncomingRequestCfProperties>(url), env);
+
+  it('drops the query string, for a website that serves only the path', async () => {
+    const response = await open('https://example.com/?ref=x');
+    expect([response.status, response.headers.get('location')]).toEqual([302, '/']);
+  });
+
+  it.each(['https://example.com/', 'https://example.com/other?ref=x'])(
+    'is not looked for at %s',
+    async (url) => {
+      expect((await open(url)).status).toBe(404);
+    },
+  );
+});
+
 describe('the job of a personal repository', () => {
   it('says that there are no custom properties to read', async () => {
     const owner = { login: 'octo', type: 'User' };
