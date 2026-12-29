@@ -139,6 +139,14 @@ export const SCENARIOS: readonly Scenario[] = [
     conclusion: 'failure',
     title: '1 problem to look at',
   },
+  {
+    // The config of the test repository has `required: true`.
+    name: 'A missing lockfile fails where the config requires one',
+    base: { [LOCKED_WORKFLOW]: workflow(usesOf(CHECKOUT)) },
+    head: { [LOCKED_WORKFLOW]: WITH_SETUP_NODE },
+    conclusion: 'failure',
+    title: 'The required lockfile is missing',
+  },
 ];
 
 // The app only writes the lockfile, and v7 would have to become v7.2.0 in the workflow.

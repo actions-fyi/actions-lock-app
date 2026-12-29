@@ -12,7 +12,7 @@ import { ConfigError, parseConfig, type Config } from './config.ts';
 import type { RepositoryClient } from './github.ts';
 import type { Job } from './job.ts';
 import { affectsLockfile, isWorkflow, WORKFLOWS_DIRECTORY } from './paths.ts';
-import { failure, neutral, reportOf, success, type CheckResult } from './report.ts';
+import { failure, missing, neutral, reportOf, success, type CheckResult } from './report.ts';
 
 /** GitHub left questions open that a later attempt may answer. */
 export class UnansweredError extends Error {
@@ -218,6 +218,7 @@ export async function checkLockfile(
   }
 
   const files = new CommitFiles(client, headSha);
+  let isFirst = false;
   const paths = (await files.list(WORKFLOWS_DIRECTORY)).map(
     (name) => `${WORKFLOWS_DIRECTORY}/${name}`,
   );
@@ -229,7 +230,8 @@ export async function checkLockfile(
     const isInUse =
       changed?.includes(LOCKFILE_PATH) ||
       (await new CommitFiles(client, 'HEAD').read(LOCKFILE_PATH)) !== undefined;
-    if (!isInUse) {
+    isFirst = !isInUse && config.required;
+    if (!isInUse && !isFirst) {
       return {
         result: neutral(
           'There is no lockfile yet',
@@ -238,7 +240,7 @@ export async function checkLockfile(
       };
     }
     // Neither side of the comparison has a lockfile, so nothing would be checked.
-    if (changed && !changed.includes(LOCKFILE_PATH)) {
+    if (!isFirst && changed && !changed.includes(LOCKFILE_PATH)) {
       return {
         result: failure(
           'This branch has no lockfile yet',
@@ -249,9 +251,10 @@ export async function checkLockfile(
   }
 
   const result = await attempt(client, async () =>
-    change
+    change && !isFirst
       ? await lockChange(client, files, change, config)
-      : await lock(files, client.library, config.lock),
+      : // Even `onboard: false` can't mean that a required lockfile stays away.
+        await lock(files, client.library, { ...config.lock, ...(isFirst && { onboard: true }) }),
   );
   if ('conclusion' in result) {
     return { result };
@@ -271,6 +274,14 @@ export async function checkLockfile(
   // The branch of a merge queue takes no commits.
   const { changes, obstacle, older } = result;
   const report = reportOf(result, new Map(texts), older);
+  if (isFirst) {
+    return {
+      result: missing(report),
+      ...(pullNumber !== undefined && {
+        obstacle: 'the first lockfile locks every action, not only what this pull request changes',
+      }),
+    };
+  }
   if (!changes.size || pullNumber === undefined) {
     return { result: report };
   }

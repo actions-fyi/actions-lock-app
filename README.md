@@ -8,11 +8,11 @@ A GitHub App that keeps [GitHub Actions lockfiles](https://docs.github.com/actio
 
 The check **Actions Lockfile** appears on every pull request, in merge queues, and on pushes to the default branch that change a workflow, an action or the lockfile.
 
-| Result  | Meaning                                                                                                                                                                                                               |
-| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Success | The lockfile is correct, or the pull request changes no workflow, action file or lockfile.                                                                                                                            |
-| Failure | The lockfile needs an update that the app can't commit, and the check shows the diff. Or a person has to look, for example because a tag moved.                                                                       |
-| Neutral | The app just committed the corrected lockfile, and the new commit has its own check. Or the repository has workflows but no lockfile yet, which is provisional until it's decided what installing the app does there. |
+| Result  | Meaning                                                                                                                                                                                                                        |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Success | The lockfile is correct, or the pull request changes no workflow, action file or lockfile.                                                                                                                                     |
+| Failure | The lockfile needs an update that the app can't commit, and the check shows the diff. Or a person has to look, for example because a tag moved. Or the repository has no lockfile, but [has to have one](#require-a-lockfile). |
+| Neutral | The app just committed the corrected lockfile, and the new commit has its own check. Or the repository has workflows but no lockfile yet, and none is required.                                                                |
 
 On a pull request, the check only covers what the pull request changes: the actions it adds or updates, and the lockfile entries it touches. Problems from before are listed, but don't fail the check, even in a workflow that the pull request edits. There is one exception: if the lockfile leaves out an existing workflow, a pull request that adds or updates an action there fails until the whole workflow is locked. With `onboard: false`, this is only pointed out. Entries that stay the same aren't looked up on GitHub again. The check of the default branch covers everything. In a merge queue, the check works like on a pull request, but never commits.
 
@@ -36,6 +36,7 @@ If a pull request itself locks an action to another commit without changing its 
 The app commits to the branch of the pull request, and never writes another file. It only shows the diff, and says why, when:
 
 - a `uses:` line has to change as well, for example because a new `v4` becomes `v4.2.1`. With `narrow: false`, that `v4` stays as it is and the app can commit the lockfile.
+- the repository has no lockfile yet, but has to have one. The first lockfile locks every action, not only what the pull request changes.
 - the pull request comes from a fork or from the default branch, or it deletes the lockfile.
 - the last commit changed nothing but the lockfile. Otherwise two tools that disagree could overwrite each other forever.
 - the app lacks the permission, or a rule of the repository refuses the commit.
@@ -47,12 +48,17 @@ The app needs no configuration. To change a default, add `.github/actions-lock.y
 | Key                     | Default | Effect                                                                                    |
 | ----------------------- | ------- | ----------------------------------------------------------------------------------------- |
 | `mode`                  | `fix`   | `report` never commits, and `off` turns the app off.                                      |
+| `required`              | `false` | With `true`, the check fails when the repository has workflows but no lockfile.           |
 | `onboard`               | `true`  | With `false`, workflows and actions that have no entry yet are pointed out but not added. |
 | `narrow`                | `true`  | A new `v4` becomes the full version, such as `v4.2.1`.                                    |
 | `migrate-local-actions` | `false` | With `true`, `./…` actions of the repository become `$/…`.                                |
 | `local-actions`         | `error` | With `warn`, a `./…` action that uses remote actions no longer fails the check.           |
 
 An unknown key or value fails the check.
+
+### Require a lockfile
+
+With `required: true`, a pull request that changes a workflow, an action or the lockfile fails while the repository has no lockfile, also in a merge queue. The check shows the first lockfile as a diff, along with the lines in workflows that have to change. Other pull requests still pass, so that turning this on doesn't stop all work. The check only stops a merge if a ruleset requires it. `mode: off` still turns the whole app off, and with it this check.
 
 ## How it works
 
@@ -84,6 +90,7 @@ The tests above use a simulated GitHub. Before a pull request is merged, the wor
 - A new action without an entry gets one, and the app's commit is signed, changes nothing else and passes.
 - A new action that is locked to an older commit gets the current one.
 - A new action in a workflow that the lockfile leaves out fails.
+- A new action in a repository without a lockfile fails, because the test repository's config requires one.
 - Two pull requests with the same commit show the worse result, until the one that fails is closed.
 
 A case that fails is tried once more. The cases are in `live-test/scenarios.ts`, and `pnpm test` runs them against the simulated GitHub, so a change to the app that needs other expectations shows up before the merge queue.
@@ -92,7 +99,7 @@ Not covered are merge queues, forks, the Re-run button, the limits, webhooks tha
 
 ### The test app
 
-The test app is a GitHub App and a Worker of its own, so a test never touches the live app. `cloudflare.config.ts` gives it another name, address, limit and pair of queues when `cf` runs with `--mode live-test`. It's installed only in the test repository. The live app is installed there too, but `.github/actions-lock.yml` turns it off. The test app reads `.github/actions-lock-test.yml` instead.
+The test app is a GitHub App and a Worker of its own, so a test never touches the live app. `cloudflare.config.ts` gives it another name, address, limit and pair of queues when `cf` runs with `--mode live-test`. It's installed only in the test repository. The live app is installed there too, but `.github/actions-lock.yml` turns it off. The test app reads `.github/actions-lock-test.yml` instead, which has to contain `required: true`.
 
 The workflow finds them through these variables of the environment `live-test` of this repository on GitHub. Limit the environment to the branches `gh-readonly-queue/main/*`, so that only the merge queue can use it. Each live test in the queue is recorded there as a deployment, which succeeds only if the whole test has passed.
 

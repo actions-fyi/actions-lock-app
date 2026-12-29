@@ -34,6 +34,7 @@ async function check(base: Files, head: Files): Promise<FakeGitHub> {
   const changed = paths.filter((path) => base[path] !== head[path]);
   const github = new FakeGitHub({
     base: prepare(base),
+    main: { ...prepare(base), [env.CONFIG_PATH]: 'required: true' },
     head: prepare(head),
     changed,
     lastCommit: changed,

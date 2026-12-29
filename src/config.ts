@@ -5,6 +5,8 @@ export type Mode = 'fix' | 'report' | 'off';
 
 export interface Config {
   readonly mode: Mode;
+  /** Whether the check fails when the repository has workflows but no lockfile. */
+  readonly required: boolean;
   readonly lock: LockOptions;
 }
 
@@ -60,6 +62,7 @@ export function parseConfig(text: string | undefined, path: string): Config {
 
   const config: Config = {
     mode: setting('mode', ['fix', 'report', 'off'], 'fix'),
+    required: setting('required', BOOLEANS, false),
     lock: {
       onboard: setting('onboard', BOOLEANS, true),
       narrow: setting('narrow', BOOLEANS, true),

@@ -136,6 +136,53 @@ describe('a job', () => {
     expect(await check({ head: files, main: files })).toMatchObject({ conclusion: 'neutral' });
   });
 
+  it.each(['required: true', 'required: true\nonboard: false'])(
+    'fails without a lockfile when the config has %j',
+    async (config) => {
+      const files = { [WORKFLOW]: RUN_ONLY };
+      const main = { ...files, [CONFIG]: config };
+      const github = new FakeGitHub({ head: files, main, changed: [WORKFLOW], canWrite: true });
+      await run(github);
+      expect(github.commits).toEqual([]);
+      expect(github.checkRuns).toMatchObject([
+        {
+          conclusion: 'failure',
+          output: {
+            title: 'The required lockfile is missing',
+            summary: expect.stringContaining('the first lockfile locks every action'),
+            text: expect.stringContaining(`+    '${WORKFLOW}': []`),
+          },
+        },
+      ]);
+    },
+  );
+
+  it('requires a lockfile in a merge queue and on the default branch too', async () => {
+    const files = { [WORKFLOW]: RUN_ONLY };
+    const { pullNumber: _, ...push } = pullRequestJob;
+    const options = { head: files, main: { ...files, [CONFIG]: 'required: true' } };
+    for (const job of [push, { ...push, queuedFor: 'main' }]) {
+      const result = await check(options, job);
+      expect(result).toMatchObject({
+        conclusion: 'failure',
+        output: { title: 'The required lockfile is missing' },
+      });
+      expect(result?.output?.summary).not.toContain('didn’t commit');
+    }
+  });
+
+  it('requires no lockfile of changes that have nothing to do with it', async () => {
+    const files = { [WORKFLOW]: RUN_ONLY };
+    const main = { ...files, [CONFIG]: 'required: true' };
+    expect(await check({ head: files, main, changed: ['README.md'] })).toMatchObject({
+      conclusion: 'success',
+    });
+    expect(await check({ head: {}, main })).toMatchObject({
+      conclusion: 'success',
+      output: { summary: 'This repository has no workflows.' },
+    });
+  });
+
   it('fails when the pull request deletes the lockfile', async () => {
     const files = { [WORKFLOW]: RUN_ONLY };
     expect(await check({ head: files, changed: [LOCKFILE] })).toMatchObject({
