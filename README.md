@@ -2,6 +2,8 @@
 
 A GitHub App that keeps [GitHub Actions lockfiles](https://docs.github.com/actions/concepts/security/workflow-dependency-lockfiles) (`.github/workflows/actions.lock`) correct. It checks every pull request, without a workflow in the repository.
 
+The hosted app has a website at [lock.actions.fyi](https://lock.actions.fyi), where it's called Actions Lock Bot. The website isn't part of this repository, and a deployment of your own doesn't need it.
+
 **In development:** the app isn't available to install yet.
 
 ## What it checks
