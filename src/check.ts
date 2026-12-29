@@ -12,7 +12,6 @@ import { ConfigError, parseConfig, type Config } from './config.ts';
 import type { RepositoryClient } from './github.ts';
 import type { Job } from './job.ts';
 import { affectsLockfile, isWorkflow, WORKFLOWS_DIRECTORY } from './paths.ts';
-import { readProperties, type Properties } from './properties.ts';
 import { failure, missing, neutral, reportOf, success, type CheckResult } from './report.ts';
 
 /** GitHub left questions open that a later attempt may answer. */
@@ -28,17 +27,14 @@ export interface Checked {
   readonly obstacle?: string;
 }
 
-/** Where a deployment looks for its settings. */
-export type ConfigSources = Pick<Env, 'CONFIG_PATH' | 'PROPERTY_PREFIX'>;
-
 const PAGE_SIZE = 100;
 /** GitHub lists no more than 3,000 files of a pull request. */
 const MAX_PAGES = 30;
 /** GitHub lists no more files than this in a comparison. */
 const MAX_COMPARED_FILES = 300;
 
-/** Reads the config file of the default branch, so that a pull request can't relax it. */
-async function readConfigFile(
+/** Reads the config of the default branch, so that a pull request can't relax it. */
+export async function readConfig(
   client: RepositoryClient,
   path: string,
 ): Promise<Config | ConfigError> {
@@ -53,42 +49,6 @@ async function readConfigFile(
     }
     throw error;
   }
-}
-
-/**
- * Puts the organization's properties over the config file. A required lockfile
- * comes first: neither of them can turn the check off or allow gaps then.
- */
-function combine(file: Config, { required, mode, onboard }: Properties): Config {
-  const isRequired = file.required || required === true;
-  const chosenMode = mode ?? file.mode;
-  return {
-    mode: isRequired && chosenMode === 'off' ? 'report' : chosenMode,
-    required: isRequired,
-    lock: { ...file.lock, onboard: isRequired || (onboard ?? file.lock.onboard ?? true) },
-  };
-}
-
-/** Reads the settings that apply to a job, from the custom properties and the config file. */
-export async function readConfig(
-  client: RepositoryClient,
-  job: Job,
-  { CONFIG_PATH, PROPERTY_PREFIX }: ConfigSources,
-): Promise<Config | ConfigError> {
-  const [properties, file] = await Promise.all([
-    readProperties(client, job, PROPERTY_PREFIX),
-    readConfigFile(client, CONFIG_PATH),
-  ]);
-  if (properties instanceof ConfigError) {
-    return properties;
-  }
-  if (file instanceof ConfigError) {
-    // The organization turned the app off, so a mistake in the file doesn't matter.
-    return properties.mode === 'off' && !properties.required
-      ? combine(parseConfig(undefined, CONFIG_PATH), properties)
-      : file;
-  }
-  return combine(file, properties);
 }
 
 /** A renamed file counts under both of its names. */
@@ -293,7 +253,8 @@ export async function checkLockfile(
   const result = await attempt(client, async () =>
     change && !isFirst
       ? await lockChange(client, files, change, config)
-      : await lock(files, client.library, config.lock),
+      : // Even `onboard: false` can't mean that a required lockfile stays away.
+        await lock(files, client.library, { ...config.lock, ...(isFirst && { onboard: true }) }),
   );
   if ('conclusion' in result) {
     return { result };

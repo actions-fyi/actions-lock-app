@@ -9,9 +9,6 @@ import { network } from './setup.ts';
 
 const CONFIG = '.github/actions-lock.yml';
 const LOCKFILE = '.github/workflows/actions.lock';
-const REQUIRED = 'actions-lockfile-required';
-const MODE = 'actions-lockfile-mode';
-const ONBOARD = 'actions-lockfile-onboard';
 const WORKFLOW = '.github/workflows/ci.yml';
 
 const RUN_ONLY =
@@ -139,38 +136,31 @@ describe('a job', () => {
     expect(await check({ head: files, main: files })).toMatchObject({ conclusion: 'neutral' });
   });
 
-  it.each([
-    ['a custom property', { [REQUIRED]: 'true' }, ''],
-    ['the config file', {}, 'required: true'],
-    ['either of the two', { [REQUIRED]: 'false' }, 'required: true'],
-  ])('fails without a lockfile when %s requires one', async (_, properties, config) => {
-    const files = { [WORKFLOW]: RUN_ONLY };
-    const main = { ...files, [CONFIG]: config };
-    const github = new FakeGitHub({
-      head: files,
-      main,
-      properties,
-      changed: [WORKFLOW],
-      canWrite: true,
-    });
-    await run(github);
-    expect(github.commits).toEqual([]);
-    expect(github.checkRuns).toMatchObject([
-      {
-        conclusion: 'failure',
-        output: {
-          title: 'The required lockfile is missing',
-          summary: expect.stringContaining('the first lockfile locks every action'),
-          text: expect.stringContaining(`+    '${WORKFLOW}': []`),
+  it.each(['required: true', 'required: true\nonboard: false'])(
+    'fails without a lockfile when the config has %j',
+    async (config) => {
+      const files = { [WORKFLOW]: RUN_ONLY };
+      const main = { ...files, [CONFIG]: config };
+      const github = new FakeGitHub({ head: files, main, changed: [WORKFLOW], canWrite: true });
+      await run(github);
+      expect(github.commits).toEqual([]);
+      expect(github.checkRuns).toMatchObject([
+        {
+          conclusion: 'failure',
+          output: {
+            title: 'The required lockfile is missing',
+            summary: expect.stringContaining('the first lockfile locks every action'),
+            text: expect.stringContaining(`+    '${WORKFLOW}': []`),
+          },
         },
-      },
-    ]);
-  });
+      ]);
+    },
+  );
 
   it('requires a lockfile in a merge queue and on the default branch too', async () => {
     const files = { [WORKFLOW]: RUN_ONLY };
     const { pullNumber: _, ...push } = pullRequestJob;
-    const options = { head: files, main: files, properties: { [REQUIRED]: 'true' } };
+    const options = { head: files, main: { ...files, [CONFIG]: 'required: true' } };
     for (const job of [push, { ...push, queuedFor: 'main' }]) {
       const result = await check(options, job);
       expect(result).toMatchObject({
@@ -183,85 +173,14 @@ describe('a job', () => {
 
   it('requires no lockfile of changes that have nothing to do with it', async () => {
     const files = { [WORKFLOW]: RUN_ONLY };
-    const properties = { [REQUIRED]: 'true' };
-    expect(
-      await check({ head: files, main: files, properties, changed: ['README.md'] }),
-    ).toMatchObject({ conclusion: 'success' });
-    expect(await check({ head: {}, main: files, properties })).toMatchObject({
+    const main = { ...files, [CONFIG]: 'required: true' };
+    expect(await check({ head: files, main, changed: ['README.md'] })).toMatchObject({
+      conclusion: 'success',
+    });
+    expect(await check({ head: {}, main })).toMatchObject({
       conclusion: 'success',
       output: { summary: 'This repository has no workflows.' },
     });
-  });
-
-  it('puts the properties over the config file', async () => {
-    const head = { [WORKFLOW]: RUN_ONLY, [LOCKFILE]: EMPTY_LOCK };
-    const modeCheck = (mode: string | null, config: string) =>
-      check({ head, main: { [LOCKFILE]: LOCK, [CONFIG]: config }, properties: { [MODE]: mode } });
-    expect(await modeCheck('off', 'mode: fix')).toBeUndefined();
-    expect(await modeCheck('off', 'mood: fix')).toBeUndefined();
-    expect(await modeCheck(null, 'mode: off')).toBeUndefined();
-    const report = await modeCheck('report', 'mode: off');
-    expect(report).toMatchObject({ conclusion: 'failure' });
-    expect(report?.output?.summary).not.toContain('didn’t commit');
-    expect((await modeCheck('fix', 'mode: off'))?.output?.summary).toContain('didn’t commit');
-  });
-
-  it('does not let a repository opt out of a required lockfile', async () => {
-    const head = { [WORKFLOW]: RUN_ONLY, [LOCKFILE]: EMPTY_LOCK };
-    const main = { [LOCKFILE]: LOCK, [CONFIG]: 'mode: off' };
-    const github = new FakeGitHub({
-      head,
-      main,
-      changed: [WORKFLOW],
-      canWrite: true,
-      properties: { [REQUIRED]: 'true', [MODE]: 'off' },
-    });
-    await run(github);
-    expect(github.commits).toEqual([]);
-    expect(github.checkRuns).toMatchObject([{ conclusion: 'failure' }]);
-  });
-
-  it.each([
-    ['true', 'onboard: false', undefined, 'The lockfile needs an update'],
-    ['false', 'onboard: true', undefined, 'The lockfile is correct'],
-    ['false', 'onboard: false', 'true', 'The lockfile needs an update'],
-  ])(
-    'with onboard as %s over "%s" and required as %s',
-    async (onboard, config, required, title) => {
-      const base = { [WORKFLOW]: RUN_ONLY, [LOCKFILE]: LOCK };
-      const head = { ...base, '.github/workflows/new.yml': RUN_ONLY };
-      const properties = { [ONBOARD]: onboard, ...(required && { [REQUIRED]: required }) };
-      expect(
-        await check({
-          head,
-          base,
-          main: { ...base, [CONFIG]: config },
-          changed: ['.github/workflows/new.yml'],
-          properties,
-        }),
-      ).toMatchObject({ output: { title } });
-    },
-  );
-
-  it('names a property with a value it can’t have', async () => {
-    const result = await check({ properties: { [MODE]: 'audit' } });
-    expect(result).toMatchObject({ conclusion: 'failure' });
-    expect(result?.output?.summary?.replaceAll('&#45;', '-')).toContain(MODE);
-  });
-
-  it('is tried again when the properties can’t be read', async () => {
-    const github = new FakeGitHub({ changed: [WORKFLOW] });
-    const overrides = [
-      http.get('https://api.github.com/repos/octo/demo/properties/values', () =>
-        HttpResponse.json({ message: 'Forbidden' }, { status: 403 }),
-      ),
-    ];
-    expect(await run(github, { overrides })).toBe('retried');
-    network.resetHandlers();
-    // A personal account has none, so nothing is asked.
-    const repository = { ...pullRequestJob.repository, isPersonal: true };
-    const job = { ...pullRequestJob, repository };
-    expect(await run(new FakeGitHub({}), { overrides, job })).toBe('done');
   });
 
   it('fails when the pull request deletes the lockfile', async () => {

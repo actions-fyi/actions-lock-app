@@ -92,14 +92,6 @@ function lockfile(actions: readonly Action[], entries: readonly string[]): strin
   ].join('\n');
 }
 
-/**
- * The properties of the test repository, which the test app reads. The other
- * scenarios have a lockfile, so it changes nothing for them.
- */
-export const PROPERTIES: Readonly<Record<string, string>> = {
-  'actions-lock-test-required': 'true',
-};
-
 /** One workflow, and the lockfile that belongs to it. */
 const LOCKED: Files = {
   [LOCKED_WORKFLOW]: workflow(usesOf(CHECKOUT)),
@@ -148,7 +140,8 @@ export const SCENARIOS: readonly Scenario[] = [
     title: '1 problem to look at',
   },
   {
-    name: 'A missing lockfile fails where the organization requires one',
+    // The config of the test repository has `required: true`.
+    name: 'A missing lockfile fails where the config requires one',
     base: { [LOCKED_WORKFLOW]: workflow(usesOf(CHECKOUT)) },
     head: { [LOCKED_WORKFLOW]: WITH_SETUP_NODE },
     conclusion: 'failure',

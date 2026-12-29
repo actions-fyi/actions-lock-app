@@ -1,13 +1,7 @@
 import { createExecutionContext, createMessageBatch, getQueueResult } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import {
-  LOCKFILE,
-  PROPERTIES,
-  SCENARIOS,
-  SHARED_COMMIT,
-  type Files,
-} from '../live-test/scenarios.ts';
+import { LOCKFILE, SCENARIOS, SHARED_COMMIT, type Files } from '../live-test/scenarios.ts';
 import worker from '../src/index.ts';
 import type { Job } from '../src/job.ts';
 import type { FakeActions } from './fake-actions.ts';
@@ -40,11 +34,11 @@ async function check(base: Files, head: Files): Promise<FakeGitHub> {
   const changed = paths.filter((path) => base[path] !== head[path]);
   const github = new FakeGitHub({
     base: prepare(base),
+    main: { ...prepare(base), [env.CONFIG_PATH]: 'required: true' },
     head: prepare(head),
     changed,
     lastCommit: changed,
     canWrite: true,
-    properties: PROPERTIES,
     actions: ACTIONS,
   });
   network.use(...github.handlers);
@@ -52,12 +46,7 @@ async function check(base: Files, head: Files): Promise<FakeGitHub> {
     { id: 'message', timestamp: new Date(), attempts: 1, body: pullRequestJob },
   ]);
   const limiter: RateLimit = { limit: () => Promise.resolve({ success: true }) };
-  await worker.queue(batch, {
-    ...env,
-    ...secrets,
-    INSTALLATION_LIMIT: limiter,
-    PROPERTY_PREFIX: 'actions-lock-test' as typeof env.PROPERTY_PREFIX,
-  });
+  await worker.queue(batch, { ...env, ...secrets, INSTALLATION_LIMIT: limiter });
   expect((await getQueueResult(batch, createExecutionContext())).explicitAcks).toHaveLength(1);
   return github;
 }

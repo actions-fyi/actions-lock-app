@@ -134,7 +134,7 @@ export function fixed({ sha, html_url: url }: FixCommit): CheckResult {
 /** The failure of a repository that must have a lockfile but has none, with the one it needs. */
 export function missing(report: CheckResult): CheckResult {
   const reason =
-    'This repository has to have a lockfile, but there is none yet. The organization or the config file requires it.';
+    'This repository has to have a lockfile, but there is none yet. The config file requires it.';
   return {
     ...report,
     conclusion: 'failure',

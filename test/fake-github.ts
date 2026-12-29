@@ -37,8 +37,6 @@ interface FakeOptions {
   readonly base?: Files;
   /** The paths the pull request changes. */
   readonly changed?: readonly string[];
-  /** The custom properties that the repository has a value for. */
-  readonly properties?: Readonly<Record<string, string | null>>;
   /** Whether the app may write the lockfile. */
   readonly canWrite?: boolean;
   /** What differs from an open pull request of the same repository. */
@@ -144,14 +142,6 @@ export class FakeGitHub {
               : { repository: { object: this.#object(expression) } },
         });
       }),
-      http.get(`${repository}/properties/values`, () =>
-        HttpResponse.json(
-          Object.entries(this.#options.properties ?? {}).map(([name, value]) => ({
-            property_name: name,
-            value,
-          })),
-        ),
-      ),
       http.get(`${repository}/pulls/5/files`, ({ request }) => {
         const query = new URL(request.url).searchParams;
         const size = Number(query.get('per_page'));

@@ -148,15 +148,3 @@ describe('the version', () => {
     expect(await response.text()).toBe(env.VERSION.id);
   });
 });
-
-describe('the job of a personal repository', () => {
-  it('says that there are no custom properties to read', async () => {
-    const owner = { login: 'octo', type: 'User' };
-    const { event, payload } = pullRequest('opened');
-    const repository = { ...common.repository, owner };
-    const { jobs } = await deliver({ event, payload: { ...(payload as object), repository } });
-    expect(jobs).toEqual([
-      { ...job, repository: { ...job.repository, isPersonal: true }, pullNumber: 5 },
-    ]);
-  });
-});

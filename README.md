@@ -56,27 +56,9 @@ The app needs no configuration. To change a default, add `.github/actions-lock.y
 
 An unknown key or value fails the check.
 
-### Settings for a whole organization
-
-An organization can set these [custom properties](https://docs.github.com/en/organizations/managing-organization-settings/managing-custom-properties-for-repositories-in-your-organization), without a file in each repository. The app only reads them, which takes no further permission.
-
-| Property                    | Type                                                      | Same as    |
-| --------------------------- | --------------------------------------------------------- | ---------- |
-| `actions-lockfile-required` | True/false                                                | `required` |
-| `actions-lockfile-mode`     | Single select, with the options `fix`, `report` and `off` | `mode`     |
-| `actions-lockfile-onboard`  | True/false                                                | `onboard`  |
-
-`actions-lockfile-mode` and `actions-lockfile-onboard` win over the config file. If a property has no value for a repository, the file applies. A default that the organization sets counts as a value in every repository without its own. Any other value fails the check.
-
-A changed property or config file applies from the next check on. Checks that have ended stay as they are until the next push or **Re-run**. If GitHub doesn't return the properties, the app tries again, as described above, and then the check fails.
-
 ### Require a lockfile
 
-A lockfile is required if the property or the config file says so. A pull request that changes a workflow, an action or the lockfile then fails while the repository has no lockfile, also in a merge queue. The check shows the first lockfile as a diff, along with the lines in workflows that have to change. Other pull requests still pass, so that turning this on doesn't stop all work.
-
-A repository can't get around it with the other settings: `off` works like `report`, and `onboard: false` has no effect.
-
-The check only stops a merge if a ruleset requires it. An organization's ruleset can [select repositories by the same property](https://docs.github.com/en/organizations/managing-organization-settings/creating-rulesets-for-repositories-in-your-organization). By default, repository admins can't change the property.
+With `required: true`, a pull request that changes a workflow, an action or the lockfile fails while the repository has no lockfile, also in a merge queue. The check shows the first lockfile as a diff, along with the lines in workflows that have to change. Other pull requests still pass, so that turning this on doesn't stop all work. The check only stops a merge if a ruleset requires it.
 
 ## How it works
 
@@ -108,7 +90,7 @@ The tests above use a simulated GitHub. Before a pull request is merged, the wor
 - A new action without an entry gets one, and the app's commit is signed, changes nothing else and passes.
 - A new action that is locked to an older commit gets the current one.
 - A new action in a workflow that the lockfile leaves out fails.
-- A new action in a repository without a lockfile fails, because a custom property requires one.
+- A new action in a repository without a lockfile fails, because the test repository's config requires one.
 - Two pull requests with the same commit show the worse result, until the one that fails is closed.
 
 A case that fails is tried once more. The cases are in `live-test/scenarios.ts`, and `pnpm test` runs them against the simulated GitHub, so a change to the app that needs other expectations shows up before the merge queue.
@@ -117,9 +99,7 @@ Not covered are merge queues, forks, the Re-run button, the limits, webhooks tha
 
 ### The test app
 
-The test app is a GitHub App and a Worker of its own, so a test never touches the live app. `cloudflare.config.ts` gives it another name, address, limit and pair of queues when `cf` runs with `--mode live-test`. It's installed only in the test repository. The live app is installed there too, but `.github/actions-lock.yml` turns it off. The test app reads `.github/actions-lock-test.yml` instead, and custom properties that start with `actions-lock-test-` instead of `actions-lockfile-`.
-
-The organization needs the true/false property `actions-lock-test-required`, with the value true for the test repository. If the organization also sets a default for `actions-lockfile-mode` or `actions-lockfile-required`, give the test repository the values `off` and false there. Otherwise the live app answers in the test repository too.
+The test app is a GitHub App and a Worker of its own, so a test never touches the live app. `cloudflare.config.ts` gives it another name, address, limit and pair of queues when `cf` runs with `--mode live-test`. It's installed only in the test repository. The live app is installed there too, but `.github/actions-lock.yml` turns it off. The test app reads `.github/actions-lock-test.yml` instead, which has to contain `required: true`.
 
 The workflow finds them through these variables of the environment `live-test` of this repository on GitHub. Limit the environment to the branches `gh-readonly-queue/main/*`, so that only the merge queue can use it. Each live test in the queue is recorded there as a deployment, which succeeds only if the whole test has passed.
 

@@ -1,5 +1,5 @@
 import { completeCheckRun, findOpenCheckRun, openCheckRun, type CheckRunId } from './check-run.ts';
-import { checkLockfile, readConfig, type ConfigSources } from './check.ts';
+import { checkLockfile, readConfig } from './check.ts';
 import { ConfigError } from './config.ts';
 import { commitLockfile } from './fix.ts';
 import { RepositoryClient } from './github.ts';
@@ -11,7 +11,7 @@ import { RETRY_DELAYS } from './settings.ts';
 type Credentials = Parameters<typeof RepositoryClient.connect>[1];
 
 /** What a job needs from the Worker's environment. */
-type JobEnv = Credentials & ConfigSources;
+type JobEnv = Credentials & Pick<Env, 'CONFIG_PATH'>;
 
 export interface JobOutcome {
   readonly outcome: string;
@@ -98,7 +98,7 @@ async function cancel(client: RepositoryClient, job: Job, reason: string): Promi
 async function check(
   client: RepositoryClient,
   job: Job,
-  sources: ConfigSources,
+  configPath: string,
   enqueue: Enqueue,
 ): Promise<JobOutcome> {
   const wasPutOff = job.postponed !== undefined || job.rateLimited !== undefined;
@@ -112,7 +112,7 @@ async function check(
     );
     return { outcome: 'superseded', requests: client.requests };
   }
-  const config = await readConfig(client, job, sources);
+  const config = await readConfig(client, configPath);
   if (isOff(config)) {
     if (wasPutOff) {
       await cancel(client, job, 'The app was turned off for this repository.');
@@ -149,7 +149,7 @@ async function check(
  * @throws {RateLimitError} when the job has to run again after a pause.
  */
 export async function runJob(job: Job, env: JobEnv, enqueue: Enqueue): Promise<JobOutcome> {
-  return await withClient(job, env, (client) => check(client, job, env, enqueue));
+  return await withClient(job, env, (client) => check(client, job, env.CONFIG_PATH, enqueue));
 }
 
 /**
@@ -161,7 +161,7 @@ export async function runJob(job: Job, env: JobEnv, enqueue: Enqueue): Promise<J
  */
 export async function announce(job: Job, env: JobEnv): Promise<boolean> {
   return await withClient(job, env, async (client) => {
-    if (isOff(await readConfig(client, job, env))) {
+    if (isOff(await readConfig(client, env.CONFIG_PATH))) {
       return false;
     }
     await openCheckRun(client, job, 'queued');

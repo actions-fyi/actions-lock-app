@@ -1,8 +1,7 @@
 import type { LockOptions } from '@actions-fyi/actions-lock';
 import { parse, YAMLError } from 'yaml';
 
-export const MODES = ['fix', 'report', 'off'] as const;
-export type Mode = (typeof MODES)[number];
+export type Mode = 'fix' | 'report' | 'off';
 
 export interface Config {
   readonly mode: Mode;
@@ -16,7 +15,7 @@ export class ConfigError extends Error {
   override readonly name = 'ConfigError';
 }
 
-export const BOOLEANS = [true, false] as const;
+const BOOLEANS = [true, false] as const;
 
 function isMapping(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -62,7 +61,7 @@ export function parseConfig(text: string | undefined, path: string): Config {
   };
 
   const config: Config = {
-    mode: setting('mode', MODES, 'fix'),
+    mode: setting('mode', ['fix', 'report', 'off'], 'fix'),
     required: setting('required', BOOLEANS, false),
     lock: {
       onboard: setting('onboard', BOOLEANS, true),
