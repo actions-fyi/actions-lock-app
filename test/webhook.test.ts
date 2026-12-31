@@ -177,3 +177,65 @@ describe('the job of a personal repository', () => {
     ]);
   });
 });
+
+describe('an order on GitHub Marketplace', () => {
+  const SECRET = 'marketplace secret';
+  const order = {
+    action: 'purchased',
+    sender: { login: 'mona', email: 'mona@example.com' },
+    marketplace_purchase: {
+      account: { login: 'octo', organization_billing_email: 'billing@example.com' },
+      plan: { name: 'Free' },
+    },
+  };
+
+  async function send(
+    event: string,
+    signedWith: string,
+    marketplace: Partial<Secrets>,
+  ): Promise<{ readonly status: number; readonly logs: readonly unknown[] }> {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    log.mockClear();
+    const body = JSON.stringify(order);
+    const request = new Request<unknown, IncomingRequestCfProperties>(
+      'https://example.com/marketplace',
+      {
+        method: 'POST',
+        headers: { 'x-github-event': event, 'x-hub-signature-256': await sign(signedWith, body) },
+        body,
+      },
+    );
+    const { status } = await worker.fetch(request, { ...env, ...secrets, ...marketplace });
+    const logs = log.mock.calls.flat();
+    log.mockRestore();
+    return { status, logs };
+  }
+
+  const configured = { GITHUB_MARKETPLACE_SECRET: SECRET };
+
+  it('is logged without the customer', async () => {
+    expect(await send('marketplace_purchase', SECRET, configured)).toEqual({
+      status: 200,
+      logs: [{ outcome: 'order', action: 'purchased', plan: 'Free' }],
+    });
+  });
+
+  it.each([
+    [
+      'is refused with the secret of the other webhook',
+      secrets.GITHUB_WEBHOOK_SECRET,
+      configured,
+      401,
+    ],
+    ['is refused in an app without a listing', SECRET, {}, 503],
+  ])('%s', async (_, signedWith, marketplace, status) => {
+    expect(await send('marketplace_purchase', signedWith, marketplace)).toEqual({
+      status,
+      logs: [],
+    });
+  });
+
+  it('isn’t logged for another event, such as the first ping', async () => {
+    expect(await send('ping', SECRET, configured)).toEqual({ status: 200, logs: [] });
+  });
+});

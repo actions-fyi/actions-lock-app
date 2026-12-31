@@ -5,11 +5,13 @@ import { resendLostDeliveries } from './resend.ts';
 import { announce, giveUp, runJob } from './run-job.ts';
 import { hasSecrets, type Secrets } from './secrets.ts';
 import { MAX_RATE_LIMITED, RETRY_DELAYS } from './settings.ts';
-import { receiveWebhook } from './webhook.ts';
+import { receiveOrder, receiveWebhook } from './webhook.ts';
 
 type AppEnv = Env & Partial<Secrets>;
 
 const WEBHOOK_PATH = '/webhook';
+/** Has a secret of its own, because it's set up in the Marketplace listing, not in the GitHub App. */
+const MARKETPLACE_PATH = '/marketplace';
 /** Names the version that answers, for the live test. */
 const VERSION_PATH = '/version';
 
@@ -80,12 +82,15 @@ export default {
     if (pathname === '/' && search !== '') {
       return new Response(null, { status: 302, headers: { location: '/' } });
     }
-    if (pathname !== WEBHOOK_PATH) {
+    if (pathname !== WEBHOOK_PATH && pathname !== MARKETPLACE_PATH) {
       return new Response('Not found', { status: 404 });
     }
-    return request.method === 'POST'
+    if (request.method !== 'POST') {
+      return new Response('Method not allowed', { status: 405, headers: { allow: 'POST' } });
+    }
+    return pathname === WEBHOOK_PATH
       ? await receiveWebhook(request, env)
-      : new Response('Method not allowed', { status: 405, headers: { allow: 'POST' } });
+      : await receiveOrder(request, env);
   },
 
   async queue(batch, env): Promise<void> {

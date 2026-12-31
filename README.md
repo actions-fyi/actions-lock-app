@@ -205,6 +205,18 @@ Leave the event Check run off, or GitHub sends one for every check of every app.
 
 Merge queues need no further event or permission. Their temporary branches arrive as pushes.
 
+### A listing on GitHub Marketplace
+
+This is only needed if you list your app on [GitHub Marketplace](https://docs.github.com/en/apps/github-marketplace), which [requires a webhook](https://docs.github.com/en/apps/github-marketplace/creating-apps-for-github-marketplace/requirements-for-listing-an-app) for orders, changes and cancellations. The app logs what happened and the name of the plan, but not the customer. Every plan gets the same.
+
+Make up a secret, for example with `openssl rand -hex 32`, and add it to the Worker's settings on Cloudflare as `GITHUB_MARKETPLACE_SECRET`. Then open **Webhook** in [your listing](https://github.com/marketplace/manage) and enter:
+
+- **Payload URL:** `https://<address>/marketplace`
+- **Content type:** `application/json`
+- **Secret:** the same secret
+
+Without the secret, this address answers with the status 503, and everything else works. GitHub doesn't send these webhooks again, and the app doesn't look for lost ones.
+
 ## License
 
 Copyright (C) 2026 Matthias Fax
