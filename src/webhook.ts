@@ -42,6 +42,11 @@ interface CheckRunPayload extends Payload {
   readonly check_run: { readonly head_sha: string; readonly external_id: string | null };
 }
 
+interface MarketplacePayload {
+  readonly action: string;
+  readonly marketplace_purchase: { readonly plan: { readonly name: string } };
+}
+
 type Target = Omit<Job, 'installationId' | 'repository'>;
 
 /** GitHub sends no larger payloads. */
@@ -148,6 +153,18 @@ export function jobOf(event: string | null, payload: Payload): Job | undefined {
     : undefined;
 }
 
+/** The body of a webhook that GitHub signed with this secret, or the answer that refuses it. */
+async function readSigned(request: Request, secret: string): Promise<string | Response> {
+  if (Number(request.headers.get('content-length')) > MAX_BODY_BYTES) {
+    return new Response('Payload too large', { status: 413 });
+  }
+  const signature = request.headers.get('x-hub-signature-256') ?? '';
+  const body = await request.text();
+  return body && SIGNATURE.test(signature) && (await verify(secret, body, signature))
+    ? body
+    : new Response('Invalid signature', { status: 401 });
+}
+
 /**
  * Checks that GitHub sent the request, and queues what it asks for. The work
  * itself takes longer than the 10 seconds GitHub waits for an answer.
@@ -159,17 +176,9 @@ export async function receiveWebhook(
   if (!hasSecrets(env)) {
     return new Response('The secrets are not set yet', { status: 503 });
   }
-  if (Number(request.headers.get('content-length')) > MAX_BODY_BYTES) {
-    return new Response('Payload too large', { status: 413 });
-  }
-  const signature = request.headers.get('x-hub-signature-256') ?? '';
-  const body = await request.text();
-  if (
-    !body ||
-    !SIGNATURE.test(signature) ||
-    !(await verify(env.GITHUB_WEBHOOK_SECRET, body, signature))
-  ) {
-    return new Response('Invalid signature', { status: 401 });
+  const body = await readSigned(request, env.GITHUB_WEBHOOK_SECRET);
+  if (body instanceof Response) {
+    return body;
   }
   const job = jobOf(request.headers.get('x-github-event'), JSON.parse(body) as Payload);
   if (!job) {
@@ -177,4 +186,28 @@ export async function receiveWebhook(
   }
   await env.JOBS.send(job);
   return new Response('Queued', { status: 202 });
+}
+
+/**
+ * Logs an order, change or cancellation on GitHub Marketplace. Every plan gets
+ * the same, so nothing else follows from it. The payload also names the
+ * customer, which the logs must not.
+ */
+export async function receiveOrder(
+  request: Request,
+  { GITHUB_MARKETPLACE_SECRET: secret }: Partial<Secrets>,
+): Promise<Response> {
+  if (!secret) {
+    return new Response('The secret is not set', { status: 503 });
+  }
+  const body = await readSigned(request, secret);
+  if (body instanceof Response) {
+    return body;
+  }
+  if (request.headers.get('x-github-event') !== 'marketplace_purchase') {
+    return new Response('Nothing to do');
+  }
+  const { action, marketplace_purchase: order } = JSON.parse(body) as MarketplacePayload;
+  console.log({ outcome: 'order', action, plan: order.plan.name });
+  return new Response('Logged');
 }

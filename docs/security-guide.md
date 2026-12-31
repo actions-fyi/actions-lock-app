@@ -17,4 +17,6 @@ Whoever has the private key can act as the app in every repository where it's in
 
 With the webhook secret alone, somebody can make the app run checks of their choice, but can't act as the app. To replace it, make up a new random value, for example with `openssl rand -hex 32`. Set it in the GitHub App's webhook settings and as `GITHUB_WEBHOOK_SECRET` in Cloudflare, one right after the other. The app refuses webhooks that arrive in between, and later asks GitHub to send them again.
 
+With the secret of a Marketplace listing, somebody can only add false orders to the logs. Replace it the same way, in the listing's webhook settings and as `GITHUB_MARKETPLACE_SECRET` in Cloudflare.
+
 Afterwards, don't roll back to a version from before the change, because that brings the old secret back.
