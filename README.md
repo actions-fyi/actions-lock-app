@@ -193,6 +193,8 @@ If a deployment breaks the app, its check may fail everywhere, also on the pull 
 
 A version holds the code, the bindings and the secrets. If a secret was replaced since that version, the rollback brings the old one back, which GitHub may no longer accept. Then choose a version after the change, or only revert. The version doesn't bring back the queues' settings, the schedule or the address, so a fault in those needs a change in the dashboard until the revert is deployed.
 
+If the private key or the webhook secret may have leaked, follow the [security guide](docs/security-guide.md).
+
 The GitHub App needs these settings:
 
 - **Webhook URL:** `https://<address>/webhook`
