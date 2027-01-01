@@ -1,3 +1,4 @@
+import { causeOfOwnRequest, describeError, isRefusal, statusOf, type Cause } from './cause.ts';
 import { connectApp, type Credentials } from './github.ts';
 import { rateLimitOf } from './rate-limit.ts';
 import { RESEND_INTERVAL } from './settings.ts';
@@ -49,6 +50,8 @@ export interface ResendOutcome {
   readonly left: number;
   /** The webhooks that failed too often to be sent again. */
   readonly abandoned: number;
+  /** Set when too many webhooks got lost to send them all again in this run. */
+  readonly cause?: Cause;
 }
 
 /** Reads "<https://api.github.com/app/hook/deliveries?cursor=v1_42>; rel="next"" → "v1_42". */
@@ -123,6 +126,41 @@ function describe([latest, ...earlier]: Attempts): object {
 }
 
 /**
+ * Reports the deliveries that failed since the last run, so that a failure shows
+ * even if the webhook arrives the next time. The webhooks that the app doesn't
+ * need count too: GitHub couldn't reach it with them either.
+ *
+ * Only GitHub's list can tell. The app doesn't see a webhook that never reached
+ * it, and one that it refused may come from anyone.
+ */
+function reportFailures(attempts: readonly Attempt[], now: number): void {
+  const failed = attempts.filter((attempt) => {
+    // The newest may still be on their way. The next run looks at them.
+    const age = now - Date.parse(attempt.delivered_at) - MINUTE;
+    return !hasArrived(attempt) && age >= 0 && age < RESEND_INTERVAL;
+  });
+  if (failed.length) {
+    console.error({
+      part: 'events',
+      outcome: 'undelivered',
+      cause: 'app' satisfies Cause,
+      count: failed.length,
+      statuses: [...new Set(failed.map(({ status_code: status }) => status))],
+    });
+  }
+}
+
+/**
+ * The cause when GitHub doesn't send a webhook again. The app is signed in at
+ * that point, so a refusal is about this one webhook. That it got lost was
+ * reported before.
+ */
+function causeOfRefusal(error: unknown): Cause {
+  const cause = causeOfOwnRequest(error);
+  return cause === 'app' && isRefusal(error) && statusOf(error) !== 401 ? 'github' : cause;
+}
+
+/**
  * Asks GitHub to send the webhooks again that never arrived, as it doesn't do
  * so by itself. Everything the run needs to know is in GitHub's list, so it
  * makes no difference how many runs were missed before. A webhook that arrives
@@ -136,6 +174,7 @@ export async function resendLostDeliveries(
 ): Promise<ResendOutcome> {
   const octokit = await connectApp(credentials);
   const { attempts, isCut } = await listAttempts(octokit, now);
+  reportFailures(attempts, now);
   const lost = findLost(attempts);
   const age = ([latest]: Attempts): number => now - Date.parse(latest.delivered_at);
 
@@ -144,7 +183,12 @@ export async function resendLostDeliveries(
   for (const tries of abandoned.filter(
     (given) => age(given) >= 0 && age(given) < RESEND_INTERVAL,
   )) {
-    console.error({ ...describe(tries), outcome: 'abandoned' });
+    console.error({
+      part: 'events',
+      ...describe(tries),
+      outcome: 'abandoned',
+      cause: 'app' satisfies Cause,
+    });
   }
 
   const due = lost.filter((tries) => age(tries) >= (WAITS[tries.length - 1] ?? Infinity));
@@ -156,8 +200,13 @@ export async function resendLostDeliveries(
       resent++;
       console.log({ ...describe(tries), outcome: 'resend' });
     } catch (error) {
-      const { name, message } = error instanceof Error ? error : new Error(String(error));
-      console.error({ ...describe(tries), outcome: 'error', error: `${name}: ${message}` });
+      console.error({
+        part: 'events',
+        ...describe(tries),
+        outcome: 'error',
+        cause: causeOfRefusal(error),
+        error: describeError(error),
+      });
       if (rateLimitOf(error)) {
         break;
       }
@@ -169,5 +218,6 @@ export async function resendLostDeliveries(
     resent,
     left: due.length - resent,
     abandoned: abandoned.length,
+    ...(due.length > MAX_RESENT && { cause: 'app' }),
   };
 }

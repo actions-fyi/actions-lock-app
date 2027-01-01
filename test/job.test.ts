@@ -3,8 +3,9 @@ import { env } from 'cloudflare:workers';
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import worker from '../src/index.ts';
-import type { Job } from '../src/job.ts';
+import type { Job, Probe } from '../src/job.ts';
 import { secrets, FakeGitHub, pullRequestJob, type FakeCheckRun } from './fake-github.ts';
+import { catchRepeats, type Repeat } from './repeats.ts';
 import { network } from './setup.ts';
 
 const CONFIG = '.github/actions-lock.yml';
@@ -50,14 +51,17 @@ async function run(
   const batch = createMessageBatch<Job>(queue, [
     { id: 'message', timestamp: new Date(), attempts: 1, body: job },
   ]);
+  const repeats: Repeat[] = [];
   await worker.queue(batch, {
     ...env,
     ...secrets,
+    JOBS: catchRepeats(env.JOBS, repeats),
     INSTALLATION_LIMIT: limiter,
     CONFIG_PATH: configPath as typeof env.CONFIG_PATH,
   });
   const { explicitAcks } = await getQueueResult(batch, createExecutionContext());
-  return explicitAcks.length ? 'done' : 'retried';
+  expect(explicitAcks).toHaveLength(1);
+  return repeats.length ? 'retried' : 'done';
 }
 
 async function check(
@@ -376,7 +380,7 @@ describe('a commit with several checks', () => {
   }
 
   interface Sent {
-    readonly job: Job;
+    readonly job: Job | Probe;
     readonly delaySeconds: number | undefined;
   }
 
@@ -542,7 +546,9 @@ describe('a job that has to wait', () => {
     vi.restoreAllMocks();
   });
 
-  function spyOnQueue(queue: Queue<Job> = env.JOBS): MockInstance<Queue<Job>['send']> {
+  function spyOnQueue<T extends Job | Probe = Job | Probe>(
+    queue: Queue<T> = env.JOBS as Queue<T>,
+  ): MockInstance<Queue<T>['send']> {
     return vi.spyOn(queue, 'send').mockResolvedValue({} as QueueSendResponse);
   }
 
@@ -747,7 +753,7 @@ describe('a job that has to wait', () => {
     expect(await run(new FakeGitHub(correct), { queue, overrides })).toBe('done');
     expect(jobs).not.toHaveBeenCalled();
     expect(failedJobs.mock.calls).toEqual([
-      [{ ...pullRequestJob, rateLimited: 1 }, { delaySeconds: 5 }],
+      [{ ...pullRequestJob, rateLimited: 1, cause: 'app' }, { delaySeconds: 5 }],
     ]);
   });
 

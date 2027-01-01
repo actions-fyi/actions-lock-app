@@ -8,6 +8,7 @@ import worker from '../src/index.ts';
 import type { Job } from '../src/job.ts';
 import { orgPathOf, parseOrgConfig, settingsFor } from '../src/org-config.ts';
 import { FakeGitHub, pullRequestJob, secrets, type FakeCheckRun } from './fake-github.ts';
+import { catchRepeats, type Repeat } from './repeats.ts';
 import { network } from './setup.ts';
 
 const CONFIG = '.github/actions-lock.yml';
@@ -37,9 +38,12 @@ async function run(
     { id: 'message', timestamp: new Date(), attempts: 1, body: job },
   ]);
   const limiter: RateLimit = { limit: () => Promise.resolve({ success: true }) };
-  await worker.queue(batch, { ...env, ...secrets, INSTALLATION_LIMIT: limiter });
+  const repeats: Repeat[] = [];
+  const JOBS = catchRepeats(env.JOBS, repeats);
+  await worker.queue(batch, { ...env, ...secrets, JOBS, INSTALLATION_LIMIT: limiter });
   const { explicitAcks } = await getQueueResult(batch, createExecutionContext());
-  return { run: github.checkRuns[0], isDone: explicitAcks.length > 0 };
+  expect(explicitAcks).toHaveLength(1);
+  return { run: github.checkRuns[0], isDone: !repeats.length };
 }
 
 /** Whether a filter matches a repository of octo. */

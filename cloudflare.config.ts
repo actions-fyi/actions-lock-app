@@ -1,8 +1,13 @@
 import { bindings, defineConfig, triggers } from 'cf/config';
 import * as entrypoint from './src/index.ts' with { type: 'cf-worker' };
-import type { Job } from './src/job.ts';
+import type { Job, Probe } from './src/job.ts';
 
 // This file can't import values from src: the development server then refuses to serve those files.
+/**
+ * How often Cloudflare starts a job again that was stopped before it could end,
+ * for example at the limit below. The app repeats failed ones by itself, see
+ * RETRY_DELAYS in src/settings.ts.
+ */
 const MAX_RETRIES = 3;
 /**
  * The jobs that run at once, for all installations together. A job takes about
@@ -23,7 +28,7 @@ const JOBS_PER_MINUTE = 30;
  */
 const MAX_CPU_TIME = 10_000;
 /** How often lost webhooks are looked for. RESEND_INTERVAL in src/settings.ts has to match. */
-const RESEND_SCHEDULE = '*/10 * * * *';
+const RESEND_SCHEDULE = '*/5 * * * *';
 
 /**
  * What the app and its test app must not share. The names only have to be unique
@@ -96,7 +101,7 @@ function configure(deployment: Deployment) {
       issues: { enabled: true },
     },
     env: {
-      JOBS: bindings.queue<Job>({ name: jobQueue }),
+      JOBS: bindings.queue<Job | Probe>({ name: jobQueue }),
       // Being bound also makes the deployment create the queue.
       FAILED_JOBS: bindings.queue<Job>({ name: failedJobQueue }),
       FAILED_JOB_QUEUE: bindings.text(failedJobQueue),
@@ -106,6 +111,10 @@ function configure(deployment: Deployment) {
         simple: { limit: JOBS_PER_MINUTE, period: 60 },
       }),
       CONFIG_PATH: bindings.text(configPath),
+      // Reads the app's own log lines for its status. It could read those of the account's other
+      // Workers as well, so src/status.ts asks for this one by name.
+      LOGS: bindings.analyticsSql(),
+      WORKER_NAME: bindings.text(name),
       // Lets the live test see when a new version answers.
       VERSION: bindings.versionMetadata(),
       // The secrets are in src/secrets.ts: declared here, they would block the first deployment.

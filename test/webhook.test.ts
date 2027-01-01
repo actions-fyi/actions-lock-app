@@ -2,7 +2,7 @@ import { sign } from '@octokit/webhooks-methods';
 import { env } from 'cloudflare:workers';
 import { describe, expect, it, vi } from 'vitest';
 import worker from '../src/index.ts';
-import type { Job } from '../src/job.ts';
+import type { Job, Probe } from '../src/job.ts';
 import type { Secrets } from '../src/secrets.ts';
 import { secrets } from './fake-github.ts';
 
@@ -29,7 +29,7 @@ async function deliver({
   payload,
   signature,
   missing = [],
-}: Delivery): Promise<{ readonly status: number; readonly jobs: readonly Job[] }> {
+}: Delivery): Promise<{ readonly status: number; readonly jobs: readonly (Job | Probe)[] }> {
   const body = JSON.stringify(payload);
   const send = vi.spyOn(env.JOBS, 'send').mockResolvedValue({} as QueueSendResponse);
   send.mockClear();

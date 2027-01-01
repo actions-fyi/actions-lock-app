@@ -1,3 +1,4 @@
+import { FailedJobError, type Cause } from './cause.ts';
 import { completeCheckRun, findOpenCheckRun, openCheckRun, type CheckRunId } from './check-run.ts';
 import { checkCommit } from './check.ts';
 import { ConfigError } from './config.ts';
@@ -70,6 +71,7 @@ async function finish(
  * Connects to GitHub for a job.
  *
  * @throws {RateLimitError} when GitHub reported a rate limit, whatever error it led to.
+ * @throws {FailedJobError} when it failed for another reason.
  */
 async function withClient<T>(
   job: Job,
@@ -80,7 +82,12 @@ async function withClient<T>(
   try {
     return await use(client);
   } catch (error) {
-    throw client.rateLimit ?? error;
+    if (client.rateLimit) {
+      throw client.rateLimit;
+    }
+    const cause = await client.causeOf(error);
+    // Asking for the cause can meet a rate limit too.
+    throw client.rateLimit ?? new FailedJobError(cause, error);
   }
 }
 
@@ -170,16 +177,27 @@ export async function announce(job: Job, env: JobEnv): Promise<boolean> {
   });
 }
 
+/** What the check says when all attempts failed. */
+const REASONS: Readonly<Record<Cause, string>> = {
+  app: 'The app had an error, even after several attempts. Press Re-run to try again.',
+  github:
+    'GitHub did not answer every question, even after several attempts. Press Re-run to try again.',
+  customer:
+    'GitHub did not let the app use this repository, for example because the app was suspended. Press Re-run to try again.',
+  limit: 'GitHub’s rate limit stopped the app again and again. Press Re-run to try again later.',
+};
+
 /** Ends the check of a job whose attempts all failed, so that it never hangs. */
-export async function giveUp(job: Job, credentials: Credentials): Promise<JobOutcome> {
+export async function giveUp(
+  job: Job,
+  credentials: Credentials,
+  cause: Cause,
+): Promise<JobOutcome> {
   return await withClient(job, credentials, async (client) => {
     await completeCheckRun(
       client,
       await openCheckRun(client, job),
-      failure(
-        'The check could not finish',
-        'GitHub did not answer every question, even after several attempts. Press Re-run to try again.',
-      ),
+      failure('The check could not finish', REASONS[cause]),
     );
     return { outcome: 'gave-up', requests: client.requests };
   });

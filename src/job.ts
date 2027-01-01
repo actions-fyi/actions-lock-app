@@ -1,3 +1,5 @@
+import type { Cause } from './cause.ts';
+
 /** One commit to check. It is all a queue message holds. */
 export interface Job {
   readonly installationId: number;
@@ -21,6 +23,15 @@ export interface Job {
   readonly postponed?: number;
   /** How often the job was put off because GitHub reported a rate limit. */
   readonly rateLimited?: number;
+  /** How often the job has failed. */
+  readonly failures?: number;
+  /** Why it failed the last time. */
+  readonly cause?: Cause;
+}
+
+/** Goes through the queue like a job, to show that jobs are taken from it. */
+export interface Probe {
+  readonly isProbe: true;
 }
 
 const PULL_PREFIX = 'pull/';
