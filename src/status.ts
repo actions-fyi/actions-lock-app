@@ -19,11 +19,6 @@ interface Status {
 /** The test app has no access to the logs. */
 type StatusEnv = Pick<Env, 'WORKER_NAME'> & { readonly LOGS?: AnalyticsSQLBinding };
 
-const PATHS: ReadonlyMap<string, Part> = new Map([
-  ['/status/events', 'events'],
-  ['/status/checks', 'checks'],
-]);
-
 /**
  * How far back the status looks, in milliseconds. A service that asks every five
  * minutes sees each fault, even one that was over right away. The same time is
@@ -98,11 +93,6 @@ function checksStatus(entries: readonly Entry[]): Status {
   return entries.some(({ part, cause }) => part === 'checks' && cause === 'app')
     ? { isFine: false, reason: 'Some checks failed because of an error in the app' }
     : { isFine: true, reason: 'Checks run' };
-}
-
-/** The part of the app whose status is at this path. */
-export function statusPart(pathname: string): Part | undefined {
-  return PATHS.get(pathname);
 }
 
 async function failAfter(milliseconds: number): Promise<never> {

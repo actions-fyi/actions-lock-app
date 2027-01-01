@@ -2,9 +2,12 @@
 export class RateLimitError extends Error {
   override readonly name = 'RateLimitError';
 
-  /** @param seconds How long GitHub says to wait. Undefined when it doesn't say. */
-  constructor(readonly seconds: number | undefined) {
+  /** How long GitHub says to wait. Undefined when it doesn't say. */
+  readonly seconds: number | undefined;
+
+  constructor(seconds: number | undefined) {
     super('GitHub reported a rate limit');
+    this.seconds = seconds;
   }
 }
 
