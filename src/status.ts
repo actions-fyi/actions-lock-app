@@ -16,7 +16,8 @@ interface Status {
   readonly reason: string;
 }
 
-type StatusEnv = Pick<Env, 'LOGS' | 'WORKER_NAME'>;
+/** The test app has no access to the logs. */
+type StatusEnv = Pick<Env, 'WORKER_NAME'> & { readonly LOGS?: AnalyticsSQLBinding };
 
 const PATHS: ReadonlyMap<string, Part> = new Map([
   ['/status/events', 'events'],
@@ -33,6 +34,8 @@ const WINDOW = RESEND_INTERVAL + 2 * 60 * 1000;
 const MAX_AGE = 60;
 /** The waits before the query is tried again, in milliseconds. */
 const QUERY_DELAYS: readonly number[] = [200, 1000];
+/** How long the query may take with all attempts, in milliseconds. A monitoring service doesn't wait for ever. */
+const QUERY_TIMEOUT = 5000;
 
 /** The outcome of a finished search for lost webhooks. */
 export const SEARCHED = 'resent';
@@ -54,12 +57,12 @@ const QUERY = `
   )
   GROUP BY attributes['part'], attributes['outcome'], attributes['cause']`;
 
-async function readEntries({ LOGS, WORKER_NAME }: StatusEnv): Promise<readonly Entry[]> {
+async function readEntries(logs: AnalyticsSQLBinding, worker: string): Promise<readonly Entry[]> {
   const since = new Date(Date.now() - WINDOW).toISOString();
   for (let attempt = 0; ; attempt++) {
     try {
-      const params = { since, worker: WORKER_NAME };
-      return (await LOGS.query<Entry>({ query: QUERY, params })).data;
+      const params = { since, worker };
+      return (await logs.query<Entry>({ query: QUERY, params })).data;
     } catch (error) {
       const delay = QUERY_DELAYS[attempt];
       const { retryable } = (error ?? {}) as { readonly retryable?: unknown };
@@ -102,9 +105,17 @@ export function statusPart(pathname: string): Part | undefined {
   return PATHS.get(pathname);
 }
 
-async function findStatus(part: Part, env: StatusEnv): Promise<Status> {
+async function failAfter(milliseconds: number): Promise<never> {
+  await scheduler.wait(milliseconds);
+  throw new Error('The logs took too long');
+}
+
+async function findStatus(part: Part, { LOGS, WORKER_NAME }: StatusEnv): Promise<Status> {
+  if (!LOGS) {
+    return { isFine: false, reason: 'This deployment doesn’t report a status' };
+  }
   try {
-    const entries = await readEntries(env);
+    const entries = await Promise.race([readEntries(LOGS, WORKER_NAME), failAfter(QUERY_TIMEOUT)]);
     return part === 'events' ? eventsStatus(entries) : checksStatus(entries);
   } catch (error) {
     // Without a cause: once the logs can be read again, this is no fault any more.

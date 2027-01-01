@@ -43,6 +43,8 @@ interface Deployment {
   readonly limitNamespace: string;
   /** The file in each repository that holds its settings for the app. */
   readonly configPath: string;
+  /** Whether the app says at its status addresses if it works. */
+  readonly hasStatus: boolean;
 }
 
 const LIVE: Deployment = {
@@ -51,6 +53,7 @@ const LIVE: Deployment = {
   failedJobQueue: 'actions-lock-failed-jobs',
   limitNamespace: '6417192',
   configPath: '.github/actions-lock.yml',
+  hasStatus: true,
 };
 
 /** The app that the live test deploys before each merge. The README describes it. */
@@ -60,6 +63,7 @@ const TEST: Deployment = {
   failedJobQueue: 'actions-lock-test-failed-jobs',
   limitNamespace: '6417193',
   configPath: '.github/actions-lock-test.yml',
+  hasStatus: false,
 };
 
 /** The mode of `cf build` and `cf deploy` that selects the test app. Vitest's own is `test`. */
@@ -84,7 +88,7 @@ function readDomains(): string[] {
 }
 
 function configure(deployment: Deployment) {
-  const { name, jobQueue, failedJobQueue, limitNamespace, configPath } = deployment;
+  const { name, jobQueue, failedJobQueue, limitNamespace, configPath, hasStatus } = deployment;
   return {
     name,
     entrypoint,
@@ -111,10 +115,10 @@ function configure(deployment: Deployment) {
         simple: { limit: JOBS_PER_MINUTE, period: 60 },
       }),
       CONFIG_PATH: bindings.text(configPath),
+      WORKER_NAME: bindings.text(name),
       // Reads the app's own log lines for its status. It could read those of the account's other
       // Workers as well, so src/status.ts asks for this one by name.
-      LOGS: bindings.analyticsSql(),
-      WORKER_NAME: bindings.text(name),
+      ...(hasStatus && { LOGS: bindings.analyticsSql() }),
       // Lets the live test see when a new version answers.
       VERSION: bindings.versionMetadata(),
       // The secrets are in src/secrets.ts: declared here, they would block the first deployment.

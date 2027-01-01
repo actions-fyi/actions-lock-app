@@ -127,7 +127,7 @@ Each failure in the logs has a cause, which depends on what GitHub answered. Onl
 | `customer` | The app was suspended or removed, or the repository was deleted, archived or taken out of the installation |
 | `limit`    | GitHub's rate limit                                                                                        |
 
-A mistake in a config file is the result of a check, not a failure. The app reads its own log lines through Cloudflare's [Analytics SQL binding](https://developers.cloudflare.com/analytics/sql-api/workers-binding/), which is in beta. If it can't read them, both addresses answer 503. After the very first deployment, they do so until the first scheduled run.
+A mistake in a config file is the result of a check, not a failure. The app reads its own log lines through Cloudflare's [Analytics SQL binding](https://developers.cloudflare.com/analytics/sql-api/workers-binding/), which is in beta. If it can't read them within 5 seconds, both addresses answer 503, and webhooks and jobs go on as usual. The test app has no status, because the live test doesn't need one. After the very first deployment, they do so until the first scheduled run.
 
 ## Development
 

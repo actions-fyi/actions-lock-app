@@ -119,6 +119,24 @@ describe('the status', () => {
     expect(error).toHaveBeenCalledOnce();
   });
 
+  it('is unknown when the logs take too long', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(scheduler, 'wait').mockResolvedValue(undefined);
+    query.mockReturnValue(new Promise(() => {}));
+    expect(await ask('events')).toEqual([503, expect.stringContaining('unknown')]);
+  });
+
+  it('is not reported by an app that can’t read its logs', async () => {
+    const { LOGS: _, ...rest } = env;
+    const url = `https://status-${host}.example.com/status/checks`;
+    const request = new Request<unknown, IncomingRequestCfProperties>(url);
+    const response = await worker.fetch(request, rest);
+    expect([response.status, await response.text()]).toEqual([
+      503,
+      expect.stringContaining('doesn’t report a status'),
+    ]);
+  });
+
   it('answers only questions', async () => {
     answerWith(WELL);
     expect((await ask('events', 'POST'))[0]).toBe(405);
