@@ -16,6 +16,12 @@ const MAX_CONCURRENT_JOBS = 10;
  * checks as waiting, at about 9 points each.
  */
 const JOBS_PER_MINUTE = 30;
+/**
+ * The CPU time of one invocation, in milliseconds. Cloudflare stops one that
+ * takes longer. The longest job so far took about two seconds. Waiting for
+ * GitHub doesn't count.
+ */
+const MAX_CPU_TIME = 10_000;
 /** How often lost webhooks are looked for. RESEND_INTERVAL in src/settings.ts has to match. */
 const RESEND_SCHEDULE = '*/10 * * * *';
 
@@ -79,6 +85,7 @@ function configure(deployment: Deployment) {
     entrypoint,
     compatibilityDate: '2026-12-17',
     domains: readDomains(),
+    limits: { cpuMs: MAX_CPU_TIME },
     // The app's own log lines say how each job went and name no person. Invocation logs would add
     // the headers of every request, with the sender's IP address. Issues groups the errors, and
     // keeps no IP address either.
