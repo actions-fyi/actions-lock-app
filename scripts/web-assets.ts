@@ -5,6 +5,8 @@ const API = 'https://api.cloudflare.com/client/v4';
 const PAGE_SIZE = 50;
 /** How long Cloudflare may take for an answer, in milliseconds. */
 const TIMEOUT = 30_000;
+/** Cloudflare sets the labels with this prefix by itself, when it finds a risk. */
+const RISK = 'cf-risk-';
 
 /** An address with one method, as Cloudflare's Web assets list it. */
 interface Operation {
@@ -15,6 +17,8 @@ interface Operation {
 
 interface SavedOperation extends Operation {
   readonly operation_id: string;
+  /** Missing when there are none. */
+  readonly labels?: readonly { readonly name: string; readonly source: string }[] | null;
 }
 
 interface Answer<T> {
@@ -26,6 +30,7 @@ interface Answer<T> {
 interface Changes {
   readonly added: readonly string[];
   readonly removed: readonly string[];
+  readonly labeled: readonly string[];
 }
 
 type Call = <T>(method: string, path: string, body?: unknown) => Promise<T>;
@@ -69,7 +74,7 @@ async function listOperations(
 ): Promise<readonly SavedOperation[]> {
   const operations: SavedOperation[] = [];
   for (let page = 1; ; page++) {
-    const query = `host=${host}&per_page=${PAGE_SIZE}&page=${page}`;
+    const query = `host=${host}&with_labels=true&per_page=${PAGE_SIZE}&page=${page}`;
     const found = await call<readonly SavedOperation[]>('GET', `${path}?${query}`);
     operations.push(...found.filter((operation) => operation.host === host));
     if (found.length < PAGE_SIZE) {
@@ -82,9 +87,35 @@ function nameOf({ method, endpoint }: Operation): string {
   return `${method} ${endpoint}`;
 }
 
+/** Sets the labels of the operations that have other ones. */
+async function setLabels(
+  call: Call,
+  path: string,
+  operations: readonly SavedOperation[],
+  wanted: readonly string[],
+): Promise<readonly string[]> {
+  const labeled: string[] = [];
+  for (const operation of operations) {
+    const labels = operation.labels ?? [];
+    const own = labels.filter(({ name }) => !name.startsWith(RISK));
+    const isRight =
+      own.length === wanted.length &&
+      own.every(({ name, source }) => source === 'managed' && wanted.includes(name));
+    if (!isRight) {
+      // This replaces all labels, so the ones about risks have to be in it.
+      const risks = labels.map(({ name }) => name).filter((name) => name.startsWith(RISK));
+      const managed = [...wanted, ...risks];
+      await call('PUT', `${path}/${operation.operation_id}/labels`, { managed, user: [] });
+      labeled.push(nameOf(operation));
+    }
+  }
+  return labeled;
+}
+
 /** Makes the operations that Cloudflare has for this domain the same as the routes. */
 export async function registerRoutes(
   routes: readonly Pick<Route, 'path' | 'methods'>[],
+  labels: readonly string[],
   domain: string,
   token: string,
 ): Promise<Changes> {
@@ -109,5 +140,12 @@ export async function registerRoutes(
       surplus.map(({ operation_id }) => ({ operation_id })),
     );
   }
-  return { added: missing.map(nameOf), removed: surplus.map(nameOf) };
+  // The new ones only have an ID in a new list.
+  const registered = missing.length ? await listOperations(call, path, host) : saved;
+  const kept = registered.filter((operation) => wantedNames.has(nameOf(operation)));
+  if (kept.length < wanted.length) {
+    throw new Error('Cloudflare doesn’t list all addresses that were added');
+  }
+  const labeled = await setLabels(call, path, kept, labels);
+  return { added: missing.map(nameOf), removed: surplus.map(nameOf), labeled };
 }

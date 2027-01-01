@@ -39,6 +39,12 @@ export const ROUTES: readonly Route[] = [
   },
 ];
 
+/**
+ * The labels of every address in Cloudflare's Web assets. They are for programs, and Bot Fight
+ * Mode would challenge those, GitHub's webhooks included, without `cf-rss-feed`.
+ */
+export const LABELS: readonly string[] = ['cf-api-endpoint', 'cf-rss-feed'];
+
 export async function answer(request: Request, env: AppEnv): Promise<Response> {
   const { pathname, search } = new URL(request.url);
   // No address of the app: a website on the same domain can take over "/", but a Cloudflare
