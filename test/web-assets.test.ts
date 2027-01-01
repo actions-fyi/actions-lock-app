@@ -1,7 +1,7 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { registerRoutes } from '../scripts/web-assets.ts';
-import { ROUTES } from '../src/routes.ts';
+import { LABELS, ROUTES } from '../src/routes.ts';
 import { network } from './setup.ts';
 
 const ZONE = 'https://api.cloudflare.com/client/v4/zones';
@@ -13,13 +13,17 @@ interface Operation {
   readonly method: string;
   readonly host: string;
   readonly endpoint: string;
+  readonly labels?: readonly { readonly name: string; readonly source: string }[];
 }
 
 const ok = (result: unknown): Response =>
   HttpResponse.json({ success: true, errors: [], messages: [], result });
 
 /** A zone whose list ignores the filter by host, so that only the script protects other hosts. */
-function fakeZone(...start: readonly Operation[]): { readonly names: () => readonly string[] } {
+function fakeZone(...start: readonly Operation[]): {
+  readonly names: () => readonly string[];
+  readonly labelsOf: (host: string, endpoint: string) => readonly string[];
+} {
   let operations = [...start];
   let lastId = 0;
   network.use(
@@ -44,11 +48,29 @@ function fakeZone(...start: readonly Operation[]): { readonly names: () => reado
       return ok(null);
     }),
   );
-  return { names: () => operations.map((one) => `${one.method} ${one.host}${one.endpoint}`) };
+  network.use(
+    http.put(`${OPERATIONS}/:id/labels`, async ({ request, params }) => {
+      const body = (await request.json()) as Record<'managed' | 'user', string[]>;
+      const labels = (['managed', 'user'] as const).flatMap((source) =>
+        body[source].map((name) => ({ name, source })),
+      );
+      operations = operations.map((one) =>
+        one.operation_id === params['id'] ? { ...one, labels } : one,
+      );
+      return ok(null);
+    }),
+  );
+  return {
+    names: () => operations.map((one) => `${one.method} ${one.host}${one.endpoint}`),
+    labelsOf: (host, endpoint) =>
+      operations
+        .filter((one) => one.host === host && one.endpoint === endpoint)
+        .flatMap(({ labels = [] }) => labels.map(({ name }) => name)),
+  };
 }
 
 function saved(host: string, endpoint: string): Operation {
-  return { operation_id: `${host}${endpoint}`, method: 'GET', host, endpoint };
+  return { operation_id: `${host}${endpoint}`.replaceAll('/', '-'), method: 'GET', host, endpoint };
 }
 
 const expected = ROUTES.flatMap(({ path, methods }) =>
@@ -60,7 +82,7 @@ describe('the registration of the addresses', () => {
     const others = Array.from({ length: 60 }, (_, index) => saved('example.com', `/${index}`));
     const similar = saved(`test.${HOST}`, '/gone');
     const zone = fakeZone(...others, similar, saved(HOST, '/gone'), saved(HOST, '/version'));
-    const { added, removed } = await registerRoutes(ROUTES, HOST, 'token');
+    const { added, removed } = await registerRoutes(ROUTES, LABELS, HOST, 'token');
     expect(removed).toEqual(['GET /gone']);
     expect(added).toEqual(expected.filter((name) => name !== 'GET /version'));
     expect(zone.names()).toHaveLength(61 + expected.length);
@@ -69,13 +91,35 @@ describe('the registration of the addresses', () => {
 
   it('changes nothing the second time', async () => {
     fakeZone();
-    expect((await registerRoutes(ROUTES, HOST, 'token')).added).toEqual(expected);
-    expect(await registerRoutes(ROUTES, HOST, 'token')).toEqual({ added: [], removed: [] });
+    expect((await registerRoutes(ROUTES, LABELS, HOST, 'token')).added).toEqual(expected);
+    expect(await registerRoutes(ROUTES, LABELS, HOST, 'token')).toEqual({
+      added: [],
+      removed: [],
+      labeled: [],
+    });
+  });
+
+  it('labels every address, and corrects labels without touching those about risks', async () => {
+    const managed = (name: string) => ({ name, source: 'managed' });
+    const webhook: Operation = {
+      ...saved(HOST, '/webhook'),
+      method: 'POST',
+      labels: [managed('cf-risk-missing-auth'), managed('cf-log-in'), managed('cf-rss-feed')],
+    };
+    const right = { ...saved(HOST, '/version'), labels: LABELS.map(managed) };
+    const zone = fakeZone(saved('example.com', '/other'), webhook, right);
+    const { labeled } = await registerRoutes(ROUTES, LABELS, HOST, 'token');
+    expect([...labeled].sort()).toEqual(expected.filter((name) => name !== 'GET /version').sort());
+    expect(zone.labelsOf(HOST, '/webhook')).toEqual([...LABELS, 'cf-risk-missing-auth']);
+    expect(zone.labelsOf(HOST, '/marketplace')).toEqual(LABELS);
+    expect(zone.labelsOf('example.com', '/other')).toEqual([]);
   });
 
   it('fails when the token sees no zone of the domain', async () => {
     fakeZone();
-    await expect(registerRoutes(ROUTES, 'lock.example.org', 'token')).rejects.toThrow('zone');
+    await expect(registerRoutes(ROUTES, LABELS, 'lock.example.org', 'token')).rejects.toThrow(
+      'zone',
+    );
   });
 
   it('fails with the reason when Cloudflare refuses', async () => {
@@ -84,6 +128,8 @@ describe('the registration of the addresses', () => {
     network.use(
       http.post(OPERATIONS, () => HttpResponse.json({ success: false, errors }, { status: 403 })),
     );
-    await expect(registerRoutes(ROUTES, HOST, 'token')).rejects.toThrow('Authentication error');
+    await expect(registerRoutes(ROUTES, LABELS, HOST, 'token')).rejects.toThrow(
+      'Authentication error',
+    );
   });
 });
