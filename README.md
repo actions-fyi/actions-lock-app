@@ -205,6 +205,17 @@ The Worker answers webhooks with the status 503 until it has these secrets, whic
 | `GITHUB_PRIVATE_KEY`    | Its private key, the whole content of the file GitHub downloads. |
 | `GITHUB_WEBHOOK_SECRET` | The secret that the app's webhook is set up with.                |
 
+### Requests per address
+
+This is optional. Cloudflare's [Web assets](https://developers.cloudflare.com/api-shield/management-and-monitoring/endpoint-management/) can show the requests and errors of each of the app's addresses. To register them after every deployment:
+
+1. Under [My Profile > API Tokens](https://dash.cloudflare.com/profile/api-tokens), add two permissions to the build's API token for the zone of `APP_DOMAIN`: API Gateway (edit) and Zone (read).
+2. Under **Settings > Build**, change the deploy command to `npx cf deploy --prebuilt --force && node scripts/register-addresses.ts`.
+
+The script reads the addresses from `src/routes.ts`, the same table that the Worker answers from. It adds the ones that Cloudflare doesn't have yet and removes the others, but only for `APP_DOMAIN`. That includes addresses of this domain that were added by hand. If it fails, the build fails, although the new version is already online.
+
+The permission covers the whole zone, so the token could also change what API Shield has for its other hosts. A separate token would protect nothing, because every command of a build can read the build's secrets.
+
 ### Going back to the previous version
 
 If a deployment breaks the app, its check may fail everywhere, also on the pull request that would fix it. Going back needs no merge:

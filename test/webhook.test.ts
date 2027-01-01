@@ -149,6 +149,20 @@ describe('the version', () => {
   });
 });
 
+describe('an address', () => {
+  it.each([
+    ['GET', '/webhook', 'POST'],
+    ['PUT', '/marketplace', 'POST'],
+    ['POST', '/version', 'GET, HEAD'],
+    ['POST', '/status/checks', 'GET, HEAD'],
+  ])('refuses %s %s and names what it allows', async (method, path, allow) => {
+    const url = `https://example.com${path}`;
+    const request = new Request<unknown, IncomingRequestCfProperties>(url, { method });
+    const { status, headers } = await worker.fetch(request, { ...env, ...secrets });
+    expect([status, headers.get('allow')]).toEqual([405, allow]);
+  });
+});
+
 describe('the start page', () => {
   const open = (url: string): Promise<Response> =>
     worker.fetch(new Request<unknown, IncomingRequestCfProperties>(url), env);

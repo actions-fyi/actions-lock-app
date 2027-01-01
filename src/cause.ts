@@ -77,10 +77,10 @@ export class UnansweredError extends Error {
 export class FailedJobError extends Error {
   override readonly name = 'FailedJobError';
 
-  constructor(
-    readonly fault: Cause,
-    error: unknown,
-  ) {
+  readonly fault: Cause;
+
+  constructor(fault: Cause, error: unknown) {
     super(describeError(error), { cause: error });
+    this.fault = fault;
   }
 }

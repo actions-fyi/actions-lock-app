@@ -3,19 +3,11 @@ import { delayAfterRateLimit, delayOverLimit } from './delays.ts';
 import { subjectOf, type Job, type Probe } from './job.ts';
 import { RateLimitError } from './rate-limit.ts';
 import { resendLostDeliveries } from './resend.ts';
+import { answer, type AppEnv } from './routes.ts';
 import { announce, giveUp, runJob } from './run-job.ts';
-import { hasSecrets, type Secrets } from './secrets.ts';
+import { hasSecrets } from './secrets.ts';
 import { MAX_RATE_LIMITED, RETRY_DELAYS } from './settings.ts';
-import { answerStatus, PROBED, SEARCHED, SEARCH_FAILED, statusPart } from './status.ts';
-import { receiveOrder, receiveWebhook } from './webhook.ts';
-
-type AppEnv = Env & Partial<Secrets>;
-
-const WEBHOOK_PATH = '/webhook';
-/** Has a secret of its own, because it's set up in the Marketplace listing, not in the GitHub App. */
-const MARKETPLACE_PATH = '/marketplace';
-/** Names the version that answers, for the live test. */
-const VERSION_PATH = '/version';
+import { PROBED, SEARCHED, SEARCH_FAILED } from './status.ts';
 
 /** How long a probe may wait in the queue before the checks count as delayed, in milliseconds. */
 const MAX_WAIT = 2 * 60 * 1000;
@@ -107,31 +99,7 @@ function isJob(message: Message<Job | Probe>): message is Message<Job> {
 
 export default {
   async fetch(request, env): Promise<Response> {
-    const { pathname, search } = new URL(request.url);
-    if (pathname === VERSION_PATH) {
-      return new Response(env.VERSION.id, { headers: { 'cache-control': 'no-store' } });
-    }
-    // A website on the same domain can take over "/", but a Cloudflare route for
-    // that path matches no query string, so links like /?ref=x end up here.
-    if (pathname === '/' && search !== '') {
-      return new Response(null, { status: 302, headers: { location: '/' } });
-    }
-    const part = statusPart(pathname);
-    if (part && (request.method === 'GET' || request.method === 'HEAD')) {
-      return await answerStatus(request, part, env);
-    }
-    if (part) {
-      return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
-    }
-    if (pathname !== WEBHOOK_PATH && pathname !== MARKETPLACE_PATH) {
-      return new Response('Not found', { status: 404 });
-    }
-    if (request.method !== 'POST') {
-      return new Response('Method not allowed', { status: 405, headers: { allow: 'POST' } });
-    }
-    return pathname === WEBHOOK_PATH
-      ? await receiveWebhook(request, env)
-      : await receiveOrder(request, env);
+    return await answer(request, env);
   },
 
   async queue(batch, env): Promise<void> {
