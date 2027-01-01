@@ -2,10 +2,20 @@ import { createPrivateKey } from 'node:crypto';
 import type { GitHubClient } from '@actions-fyi/actions-lock';
 import { createAppAuth } from '@octokit/auth-app';
 import { Octokit } from '@octokit/core';
+import {
+  causeOfOwnRequest,
+  causeWithoutToken,
+  FailedJobError,
+  isOutage,
+  isRefusal,
+  statusOf,
+  UnansweredError,
+  type Cause,
+} from './cause.ts';
 import type { Job } from './job.ts';
-import { rateLimitIn, rateLimitOf, type RateLimitError } from './rate-limit.ts';
+import { rateLimitIn, rateLimitOf, RateLimitError } from './rate-limit.ts';
 import type { Secrets } from './secrets.ts';
-import { APP_NAME, REQUEST_LIMIT } from './settings.ts';
+import { ANSWER_TIMEOUT, APP_NAME, REQUEST_LIMIT } from './settings.ts';
 
 /** Reading is all a check needs. */
 const PERMISSIONS = { checks: 'write', contents: 'read', pull_requests: 'read' } as const;
@@ -34,6 +44,21 @@ export interface RepositoryAccess {
   readonly repository: { readonly owner: string; readonly repo: string };
 }
 
+/** GitHub's answers about a repository that the app can't reach any more. 451 is for a legal takedown. */
+const UNREACHABLE: readonly (number | undefined)[] = [401, 403, 404, 451];
+
+/** Without a limit, a job would wait for GitHub until Cloudflare stops it, and could not say why. */
+const fetchInTime: typeof fetch = (input, init) =>
+  fetch(input, { ...init, signal: AbortSignal.timeout(ANSWER_TIMEOUT) });
+
+function createClient(token?: string): Octokit {
+  return new Octokit({
+    ...(token !== undefined && { auth: token }),
+    userAgent: APP_NAME,
+    request: { fetch: fetchInTime },
+  });
+}
+
 function createAuth({ GITHUB_APP_ID, GITHUB_PRIVATE_KEY }: Credentials): AppAuth {
   return createAppAuth({
     appId: GITHUB_APP_ID,
@@ -41,6 +66,7 @@ function createAuth({ GITHUB_APP_ID, GITHUB_PRIVATE_KEY }: Credentials): AppAuth
     privateKey: createPrivateKey(GITHUB_PRIVATE_KEY)
       .export({ type: 'pkcs8', format: 'pem' })
       .toString(),
+    request: createClient().request,
   });
 }
 
@@ -50,7 +76,7 @@ function createAuth({ GITHUB_APP_ID, GITHUB_PRIVATE_KEY }: Credentials): AppAuth
  */
 export async function connectApp(credentials: Credentials): Promise<Octokit> {
   const { token } = await createAuth(credentials)({ type: 'app' });
-  return new Octokit({ auth: token, userAgent: APP_NAME });
+  return createClient(token);
 }
 
 /** GitHub as one job sees it: one repository, and a limited number of requests. */
@@ -63,6 +89,7 @@ export class RepositoryClient implements RepositoryAccess {
   readonly #getToken: GetToken;
   #requests = 0;
   #rateLimit: RateLimitError | undefined;
+  #hadOutage = false;
 
   private constructor(
     token: string,
@@ -80,9 +107,19 @@ export class RepositoryClient implements RepositoryAccess {
     };
   }
 
-  /** Gets a token that can reach nothing but the job's repository. */
+  /**
+   * Gets a token that can reach nothing but the job's repository.
+   *
+   * @throws {RateLimitError} when GitHub reported a rate limit.
+   * @throws {FailedJobError} when there is no token for another reason.
+   */
   static async connect(job: Job, credentials: Credentials): Promise<RepositoryClient> {
-    const auth = createAuth(credentials);
+    let auth: AppAuth;
+    try {
+      auth = createAuth(credentials);
+    } catch (error) {
+      throw new FailedJobError('app', error);
+    }
     const getToken: GetToken = async (permissions, otherName) => {
       try {
         const { token } = await auth({
@@ -98,12 +135,15 @@ export class RepositoryClient implements RepositoryAccess {
         throw rateLimitOf(error) ?? error;
       }
     };
-    return new RepositoryClient(
-      await getToken(PERMISSIONS),
-      getToken,
-      Number(credentials.GITHUB_APP_ID),
-      job.repository,
-    );
+    let token: string;
+    try {
+      token = await getToken(PERMISSIONS);
+    } catch (error) {
+      throw error instanceof RateLimitError
+        ? error
+        : new FailedJobError(causeWithoutToken(error), error);
+    }
+    return new RepositoryClient(token, getToken, Number(credentials.GITHUB_APP_ID), job.repository);
   }
 
   /**
@@ -132,7 +172,7 @@ export class RepositoryClient implements RepositoryAccess {
   }
 
   #createOctokit(token: string): Octokit {
-    const octokit = new Octokit({ auth: token, userAgent: APP_NAME });
+    const octokit = createClient(token);
     octokit.hook.before('request', () => {
       // GitHub may block an app that goes on asking.
       if (this.#rateLimit) {
@@ -148,9 +188,33 @@ export class RepositoryClient implements RepositoryAccess {
     });
     octokit.hook.error('request', (error) => {
       this.#rateLimit ??= rateLimitOf(error);
+      this.#hadOutage ||= isOutage(error);
       throw error;
     });
     return octokit;
+  }
+
+  /**
+   * Finds out why a job failed after GitHub gave it a token.
+   *
+   * What GitHub refuses can be the customer's doing, such as a repository that
+   * was deleted in the meantime, or a mistake in the app. So it asks GitHub
+   * whether the app can still use the repository at all.
+   */
+  async causeOf(error: unknown): Promise<Cause> {
+    if (isOutage(error) || (error instanceof UnansweredError && this.#hadOutage)) {
+      return 'github';
+    }
+    if (!isRefusal(error)) {
+      return 'app';
+    }
+    try {
+      const { data } = await this.octokit.request('GET /repos/{owner}/{repo}', this.repository);
+      return data.archived || data.disabled ? 'customer' : 'app';
+    } catch (refusal) {
+      const cause = causeOfOwnRequest(refusal);
+      return cause === 'app' && UNREACHABLE.includes(statusOf(refusal)) ? 'customer' : cause;
+    }
   }
 
   /** The rate limit GitHub reported, after which the client sends nothing more. */

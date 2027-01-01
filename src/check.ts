@@ -8,6 +8,7 @@ import {
   type LockResult,
 } from '@actions-fyi/actions-lock';
 import { CommitFiles, UnreadableFileError } from './commit-files.ts';
+import { UnansweredError } from './cause.ts';
 import { ConfigError, type Config } from './config.ts';
 import type { RepositoryClient } from './github.ts';
 import type { Job } from './job.ts';
@@ -22,11 +23,6 @@ import {
   success,
   type CheckResult,
 } from './report.ts';
-
-/** GitHub left questions open that a later attempt may answer. */
-export class UnansweredError extends Error {
-  override readonly name = 'UnansweredError';
-}
 
 /** What a check found, with the fix when the lockfile alone needs one. */
 export interface Checked {

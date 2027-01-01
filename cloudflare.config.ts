@@ -1,8 +1,13 @@
 import { bindings, defineConfig, triggers } from 'cf/config';
 import * as entrypoint from './src/index.ts' with { type: 'cf-worker' };
-import type { Job } from './src/job.ts';
+import type { Job, Probe } from './src/job.ts';
 
 // This file can't import values from src: the development server then refuses to serve those files.
+/**
+ * How often Cloudflare starts a job again that was stopped before it could end,
+ * for example at the limit below. The app repeats failed ones by itself, see
+ * RETRY_DELAYS in src/settings.ts.
+ */
 const MAX_RETRIES = 3;
 /**
  * The jobs that run at once, for all installations together. A job takes about
@@ -23,7 +28,7 @@ const JOBS_PER_MINUTE = 30;
  */
 const MAX_CPU_TIME = 10_000;
 /** How often lost webhooks are looked for. RESEND_INTERVAL in src/settings.ts has to match. */
-const RESEND_SCHEDULE = '*/10 * * * *';
+const RESEND_SCHEDULE = '*/5 * * * *';
 
 /**
  * What the app and its test app must not share. The names only have to be unique
@@ -38,6 +43,8 @@ interface Deployment {
   readonly limitNamespace: string;
   /** The file in each repository that holds its settings for the app. */
   readonly configPath: string;
+  /** Whether the app says at its status addresses if it works. */
+  readonly hasStatus: boolean;
 }
 
 const LIVE: Deployment = {
@@ -46,6 +53,7 @@ const LIVE: Deployment = {
   failedJobQueue: 'actions-lock-failed-jobs',
   limitNamespace: '6417192',
   configPath: '.github/actions-lock.yml',
+  hasStatus: true,
 };
 
 /** The app that the live test deploys before each merge. The README describes it. */
@@ -55,6 +63,7 @@ const TEST: Deployment = {
   failedJobQueue: 'actions-lock-test-failed-jobs',
   limitNamespace: '6417193',
   configPath: '.github/actions-lock-test.yml',
+  hasStatus: false,
 };
 
 /** The mode of `cf build` and `cf deploy` that selects the test app. Vitest's own is `test`. */
@@ -79,7 +88,7 @@ function readDomains(): string[] {
 }
 
 function configure(deployment: Deployment) {
-  const { name, jobQueue, failedJobQueue, limitNamespace, configPath } = deployment;
+  const { name, jobQueue, failedJobQueue, limitNamespace, configPath, hasStatus } = deployment;
   return {
     name,
     entrypoint,
@@ -96,7 +105,7 @@ function configure(deployment: Deployment) {
       issues: { enabled: true },
     },
     env: {
-      JOBS: bindings.queue<Job>({ name: jobQueue }),
+      JOBS: bindings.queue<Job | Probe>({ name: jobQueue }),
       // Being bound also makes the deployment create the queue.
       FAILED_JOBS: bindings.queue<Job>({ name: failedJobQueue }),
       FAILED_JOB_QUEUE: bindings.text(failedJobQueue),
@@ -106,6 +115,10 @@ function configure(deployment: Deployment) {
         simple: { limit: JOBS_PER_MINUTE, period: 60 },
       }),
       CONFIG_PATH: bindings.text(configPath),
+      WORKER_NAME: bindings.text(name),
+      // Reads the app's own log lines for its status. It could read those of the account's other
+      // Workers as well, so src/status.ts asks for this one by name.
+      ...(hasStatus && { LOGS: bindings.analyticsSql() }),
       // Lets the live test see when a new version answers.
       VERSION: bindings.versionMetadata(),
       // The secrets are in src/secrets.ts: declared here, they would block the first deployment.

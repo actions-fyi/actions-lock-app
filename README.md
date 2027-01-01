@@ -20,7 +20,7 @@ On a pull request, the check only covers what the pull request changes: the acti
 
 GitHub keeps one result per commit. When the same commit is checked for several pull requests, for a push or for a merge queue, the check shows the worst of these results: a check that passes doesn't say so while another one failed or is still running, and names that one instead. A failure in one pull request can therefore hold back another one with the same commit. A closed pull request doesn't count.
 
-If GitHub doesn't answer, the app tries again up to three times over about 36 minutes. After that the check fails and asks for a re-run.
+If GitHub doesn't answer, the app tries again up to three times over about 36 minutes. After that the check fails, says whether the cause was GitHub, the app or missing access, and asks for a re-run.
 
 When GitHub reports a rate limit, the app tries again at the time GitHub names. An organization or user account can also start about 30 checks a minute. Further ones show that they are waiting and begin a little later. None is dropped. A check that had to wait is skipped if the pull request has a newer commit by then.
 
@@ -99,13 +99,35 @@ With `required: true`, a pull request that changes a workflow, an action or the 
 
 One Cloudflare Worker receives the webhooks, checks their signature and puts a job on a queue. The same Worker takes the jobs from the queue, reads the files through GitHub's API and checks them with [`@actions-fyi/actions-lock`](https://github.com/actions-fyi/actions-lock-ts). It runs no code from the repository, and stores nothing but the jobs in the queue and its logs.
 
-Cloudflare keeps the logs for up to seven days. They name the installation, the repository and the commit by ID, how each job went, and errors. Requests aren't logged, so no IP addresses are stored. For an error while answering a request, Cloudflare's [Issues](https://developers.cloudflare.com/workers/observability/issues/) also keeps the URL without its query string, the sender's country and its user agent.
+Cloudflare keeps the logs for up to seven days. They name the installation, the repository and the commit by ID, how each job went, and errors with their [cause](#status). Requests aren't logged, so no IP addresses are stored. For an error while answering a request, Cloudflare's [Issues](https://developers.cloudflare.com/workers/observability/issues/) also keeps the URL without its query string, the sender's country and its user agent.
 
 At most 10 jobs run at once. A job that has to wait, for example for GitHub's rate limit, goes back into the queue with a delay, so nothing runs in the meantime. Cloudflare's [rate limiter](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) counts the jobs of each installation. It's approximate and counts separately in each Cloudflare location. The limits are in `cloudflare.config.ts`.
 
-GitHub sends each webhook only once, even if the app doesn't answer. Every 10 minutes, the Worker therefore looks through GitHub's list of the last three days and has the webhooks that never arrived sent again, up to five times over about a day and a half. If a webhook still fails after that, the logs name it, without its content. After an outage, at most 60 are sent again per run, the newest first. If the list is very long, a run only reads the newest 5,000 entries. A pull request webhook that arrives late is only checked while the pull request is open and still at that commit.
+GitHub sends each webhook only once, even if the app doesn't answer. Every 5 minutes, the Worker therefore looks through GitHub's list of the last three days and has the webhooks that never arrived sent again, up to five times over about a day and a half. If a webhook still fails after that, the logs name it, without its content. After an outage, at most 60 are sent again per run, the newest first. If the list is very long, a run only reads the newest 5,000 entries. A pull request webhook that arrives late is only checked while the pull request is open and still at that commit.
 
 Each job gets a token for its one repository, which can read its files and write checks, but can't change files. A second token can only read the files of the owner's repository `.github`, for the rules. Only when there is something to commit, the job gets another token, which it only uses to write the lockfile.
+
+## Status
+
+Two public addresses say whether the app works, for a status page or a monitoring service. They answer with the status 200 or 503 and a short reason as text, which never names a customer:
+
+| Address          | 503 when                                                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/status/events` | A webhook didn't arrive, even if it arrived the next time, or the search for lost webhooks failed or didn't run.                                                   |
+| `/status/checks` | A job failed because of the app, even if the next attempt worked, or jobs wait too long in the queue. A probe goes through the queue every 5 minutes to show that. |
+
+Both look back 7 minutes, so a service that asks every 5 minutes sees each fault, however short. An answer is used again for up to a minute.
+
+Each failure in the logs has a cause, which depends on what GitHub answered. Only `app` leads to a 503:
+
+| Cause      | Examples                                                                                                   |
+| ---------- | ---------------------------------------------------------------------------------------------------------- |
+| `app`      | A crash, a wrong key, a job that Cloudflare stopped at a limit, and everything that fits nowhere else      |
+| `github`   | GitHub has an error or doesn't answer within 30 seconds                                                    |
+| `customer` | The app was suspended or removed, or the repository was deleted, archived or taken out of the installation |
+| `limit`    | GitHub's rate limit                                                                                        |
+
+A mistake in a config file is the result of a check, not a failure. The app reads its own log lines through Cloudflare's [Analytics SQL binding](https://developers.cloudflare.com/analytics/sql-api/workers-binding/), which is in beta. If it can't read them within 5 seconds, both addresses answer 503, and webhooks and jobs go on as usual. The test app has no status, because the live test doesn't need one. After the very first deployment, they do so until the first scheduled run.
 
 ## Development
 
@@ -132,7 +154,7 @@ The tests above use a simulated GitHub. Before a pull request is merged, the wor
 
 A case that fails is tried once more. The cases are in `live-test/scenarios.ts`, and `pnpm test` runs them against the simulated GitHub, so a change to the app that needs other expectations shows up before the merge queue.
 
-Not covered are the settings for a whole organization, merge queues, forks, the Re-run button, the limits, webhooks that GitHub sends again, and two checks of one commit that end at the same moment. The test app also doesn't show whether the live app's own settings on GitHub and Cloudflare are right.
+Not covered are the settings for a whole organization, merge queues, forks, the Re-run button, the limits, the status addresses, webhooks that GitHub sends again, and two checks of one commit that end at the same moment. The test app also doesn't show whether the live app's own settings on GitHub and Cloudflare are right.
 
 ### The test app
 

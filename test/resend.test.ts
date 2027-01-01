@@ -115,13 +115,16 @@ describe('the search for lost webhooks', () => {
     deliveries.add('lost', START - 5 * MINUTE);
     deliveries.add('fine', START - 5 * MINUTE, 202);
     await run(deliveries);
-    await run(deliveries, START + 10 * MINUTE);
+    await run(deliveries, START + 5 * MINUTE);
     await run(deliveries, START + 2 * DAY);
     expect(deliveries.resent).toEqual(['lost']);
     expect(log).toHaveBeenCalledWith(
       expect.objectContaining({ outcome: 'resend', delivery: 'lost', status: 503, failures: 1 }),
     );
-    expect(error).not.toHaveBeenCalled();
+    // The failure shows once, although the webhook arrived the next time.
+    expect(error.mock.calls).toEqual([
+      [{ part: 'events', outcome: 'undelivered', cause: 'app', count: 1, statuses: [503] }],
+    ]);
   });
 
   it('signs in as the app itself', async () => {
@@ -184,17 +187,28 @@ describe('the search for lost webhooks', () => {
     deliveries.answer = 500;
     deliveries.add('broken', START - 5 * MINUTE);
     const times: number[] = [];
-    for (let now = START; now < START + 4 * DAY; now += 10 * MINUTE) {
+    for (let now = START; now < START + 4 * DAY; now += 5 * MINUTE) {
       const before = deliveries.resent.length;
       await run(deliveries, now);
       if (deliveries.resent.length > before) {
         times.push((now - START) / HOUR);
       }
     }
-    expect(times).toEqual([0, 4 / 6, 17 / 6, 11, 35 + 1 / 6].map((hours) => expect.closeTo(hours)));
-    expect(error.mock.calls).toEqual([
-      [expect.objectContaining({ outcome: 'abandoned', delivery: 'broken', failures: 6 })],
-    ]);
+    expect(times).toEqual(
+      [0, 35 / 60, 2 + 40 / 60, 10 + 45 / 60, 34 + 50 / 60].map((hours) => expect.closeTo(hours)),
+    );
+    const outcomes = error.mock.calls.map(([line]) => (line as { outcome: string }).outcome);
+    expect(outcomes.filter((outcome) => outcome === 'undelivered')).toHaveLength(6);
+    expect(outcomes.filter((outcome) => outcome === 'abandoned')).toHaveLength(1);
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        part: 'events',
+        outcome: 'abandoned',
+        cause: 'app',
+        delivery: 'broken',
+        failures: 6,
+      }),
+    );
   });
 
   it('catches up after an outage, a limited number at a time and the newest first', async () => {
@@ -206,7 +220,7 @@ describe('the search for lost webhooks', () => {
     expect(deliveries.resent).toHaveLength(60);
     expect(deliveries.resent[0]).toBe('lost-149');
     expect(log).toHaveBeenLastCalledWith(
-      expect.objectContaining({ outcome: 'resent', resent: 60, left: 90 }),
+      expect.objectContaining({ outcome: 'resent', resent: 60, left: 90, cause: 'app' }),
     );
     await run(deliveries, START + 10 * MINUTE);
     await run(deliveries, START + 20 * MINUTE);
@@ -246,16 +260,16 @@ describe('the search for lost webhooks', () => {
       http.post(`${DELIVERIES}/3/attempts`, () =>
         HttpResponse.json({ message: 'No' }, { status, headers }),
       );
-    for (const [handler, expected] of [
-      [refuse(422), ['second', 'first']],
-      [refuse(403, { 'retry-after': '60' }), []],
+    for (const [handler, expected, cause] of [
+      [refuse(422), ['second', 'first'], 'github'],
+      [refuse(403, { 'retry-after': '60' }), [], 'limit'],
     ] as const) {
       const deliveries = new FakeDeliveries();
       ['first', 'second', 'third'].forEach((guid) => deliveries.add(guid, START - 5 * MINUTE));
       await run(deliveries, START, { overrides: [handler] });
       expect(deliveries.resent).toEqual(expected);
       expect(error).toHaveBeenCalledWith(
-        expect.objectContaining({ outcome: 'error', delivery: 'third' }),
+        expect.objectContaining({ outcome: 'error', cause, delivery: 'third' }),
       );
     }
   });
@@ -264,6 +278,31 @@ describe('the search for lost webhooks', () => {
     const deliveries = new FakeDeliveries();
     await run(deliveries, START, { bindings: {} });
     expect(deliveries.pages).toBe(0);
+    expect(error.mock.calls).toEqual([
+      [expect.objectContaining({ part: 'events', outcome: 'search-failed', cause: 'app' })],
+    ]);
+  });
+
+  it.each([
+    ['a wrong key', 401, {}, 'app'],
+    ['an outage of GitHub', 502, {}, 'github'],
+    ['a rate limit', 429, {}, 'limit'],
+  ])('says whose fault it is when it fails for %s', async (_, status, headers, cause) => {
+    const refusal = http.get(DELIVERIES, () =>
+      HttpResponse.json({ message: 'No' }, { status, headers }),
+    );
+    await run(new FakeDeliveries(), START, { overrides: [refusal] });
+    expect(error.mock.calls).toEqual([
+      [expect.objectContaining({ part: 'events', outcome: 'search-failed', cause })],
+    ]);
+  });
+
+  it('doesn’t count a webhook that may still be on its way as failed, until the next run', async () => {
+    const deliveries = new FakeDeliveries();
+    deliveries.add('unneeded', START - 30_000, 503, { event: 'check_suite' });
+    await run(deliveries);
+    expect(error).not.toHaveBeenCalled();
+    await run(deliveries, START + 5 * MINUTE);
     expect(error).toHaveBeenCalledOnce();
   });
 });
