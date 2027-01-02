@@ -51,6 +51,8 @@ interface FakeOptions {
   readonly pull?: Readonly<Record<string, unknown>>;
   /** What differs in its head. */
   readonly pullHead?: Readonly<Record<string, unknown>>;
+  /** What the author of the pull request may do in the repository. Missing for write access, null for an unknown user. */
+  readonly authorPermission?: string | null;
   /** The files that the checked commit itself changes. */
   readonly lastCommit?: readonly string[];
   /** The actions that exist. Questions about actions fail when absent. */
@@ -85,6 +87,8 @@ export class FakeGitHub {
   readonly tokenRequests: unknown[] = [];
   /** The commits the app made. */
   readonly commits: Readonly<Record<string, string>>[] = [];
+  /** How often the app asked what the author may do. */
+  permissionLookups = 0;
   readonly #options: FakeOptions;
 
   constructor(options: FakeOptions) {
@@ -193,10 +197,12 @@ export class FakeGitHub {
           head: {
             sha: HEAD_SHA,
             ref: 'feature',
-            repo: { id: 42, default_branch: 'main' },
+            repo: { id: 42, default_branch: 'main', name: 'demo', owner: { login: 'octo' } },
             ...this.#options.pullHead,
           },
           base: { sha: 'e'.repeat(40) },
+          user: { login: 'author', type: 'User' },
+          maintainer_can_modify: false,
           ...this.#options.pull,
         }),
       ),
@@ -213,8 +219,15 @@ export class FakeGitHub {
           files: (this.#options.lastCommit ?? ['src/index.ts']).map((filename) => ({ filename })),
         }),
       ),
+      http.get(`${repository}/collaborators/author/permission`, () => {
+        const { authorPermission = 'write' } = this.#options;
+        this.permissionLookups++;
+        return authorPermission === null
+          ? HttpResponse.json({ message: 'Not Found' }, { status: 404 })
+          : HttpResponse.json({ permission: authorPermission });
+      }),
       http.get(`${repository}${LOCKFILE_URL}`, () => HttpResponse.json({ sha: 'blob' })),
-      http.put(`${repository}${LOCKFILE_URL}`, async ({ request }) => {
+      http.put(`${API}/repos/:owner/:repo${LOCKFILE_URL}`, async ({ request, params }) => {
         const { writeStatus } = this.#options;
         if (writeStatus || request.headers.get('authorization') !== `token ${WRITE_TOKEN}`) {
           return HttpResponse.json(
@@ -225,7 +238,10 @@ export class FakeGitHub {
             },
           );
         }
-        this.commits.push((await request.json()) as Record<string, string>);
+        this.commits.push({
+          ...((await request.json()) as Record<string, string>),
+          repository: `${String(params['owner'])}/${String(params['repo'])}`,
+        });
         const sha = 'b'.repeat(40);
         return HttpResponse.json({
           commit: { sha, html_url: `https://github.com/octo/demo/commit/${sha}` },
