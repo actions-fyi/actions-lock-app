@@ -43,11 +43,45 @@ function refusalOf(error: unknown): Refusal | undefined {
   return `GitHub refused it with ${status}: ${message}${needed ? ` (needs ${needed})` : ''}`;
 }
 
-/** The branch the fix belongs on. A refusal when the app must not commit to it. */
-async function targetBranch(
+/** Where the fix goes: the pull request's branch, in the repository that holds it. */
+interface Target {
+  readonly owner: string;
+  readonly repo: string;
+  readonly branch: string;
+}
+
+/**
+ * Whether the pull request's author may push to the repository. Anyone who can
+ * read a repository can open a pull request between two of its branches, and
+ * must not get a commit on one of them that way.
+ *
+ * Another app can only open a pull request where the owner installed it.
+ */
+async function canAuthorWrite(
   { octokit, repository }: RepositoryClient,
-  { headSha, pullNumber, repository: { id } }: Job,
-): Promise<{ readonly branch: string } | Refusal> {
+  user: { readonly login: string; readonly type: string },
+): Promise<boolean> {
+  if (user.type === 'Bot') {
+    return true;
+  }
+  try {
+    const { data } = await octokit.request(
+      'GET /repos/{owner}/{repo}/collaborators/{username}/permission',
+      { ...repository, username: user.login },
+    );
+    return data.permission === 'admin' || data.permission === 'write';
+  } catch (error) {
+    if (error instanceof Error && 'status' in error && error.status === 404) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+/** The branch the fix belongs on. A refusal when the app must not commit to it. */
+async function findTarget(client: RepositoryClient, job: Job): Promise<Target | Refusal> {
+  const { octokit, repository } = client;
+  const { headSha, pullNumber } = job;
   if (pullNumber === undefined) {
     return 'not a pull request';
   }
@@ -59,14 +93,23 @@ async function targetBranch(
   if (pull.state !== 'open') {
     return 'the pull request is closed';
   }
-  if (head.repo?.id !== id) {
-    return 'the pull request comes from a fork, which the app can’t write to';
+  if (!head.repo) {
+    return 'the pull request comes from a fork that is gone';
   }
-  if (head.ref === head.repo.default_branch) {
+  const isFork = head.repo.id !== job.repository.id;
+  if (isFork && !pull.maintainer_can_modify) {
+    return 'the pull request comes from a fork that does not allow edits by maintainers';
+  }
+  if (!isFork && head.ref === head.repo.default_branch) {
     return 'the pull request comes from the default branch';
   }
   if (head.sha !== headSha) {
     return 'the branch has a newer commit, which gets its own check';
+  }
+  // The owner of a fork agreed to edits. In the repository itself, only someone who could push
+  // to the branch anyway gets a commit on it.
+  if (!isFork && !(await canAuthorWrite(client, pull.user))) {
+    return 'the author of the pull request has no write access to the repository';
   }
   // Another tool, or the app itself, just wrote the lockfile. Two tools that
   // disagree would otherwise overwrite each other's commits forever.
@@ -76,12 +119,13 @@ async function targetBranch(
   });
   return commit.files?.length === 1 && commit.files[0]?.filename === LOCKFILE_PATH
     ? 'the last commit already updated the lockfile, and doing it again could go on forever'
-    : { branch: head.ref };
+    : { owner: head.repo.owner.login, repo: head.repo.name, branch: head.ref };
 }
 
 /**
- * Commits a corrected lockfile to the branch of the job's pull request. It can
- * write no other file, because its path is fixed here.
+ * Commits a corrected lockfile to the branch of the job's pull request, which is
+ * in a fork when its owner allowed edits by maintainers. It can write no other
+ * file, because its path is fixed here.
  *
  * GitHub takes the commit only while the lockfile on the branch is the one that
  * was checked. If something else was pushed in the meantime, that push gets its
@@ -93,7 +137,7 @@ export async function commitLockfile(
   lockfile: string,
 ): Promise<FixCommit | Refusal> {
   try {
-    const target = await targetBranch(client, job);
+    const target = await findTarget(client, job);
     if (typeof target === 'string') {
       return target;
     }
@@ -106,9 +150,8 @@ export async function commitLockfile(
       return 'the lockfile is a directory';
     }
     const { data } = await writer.request('PUT /repos/{owner}/{repo}/contents/{path}', {
-      ...client.repository,
+      ...target,
       path: LOCKFILE_PATH,
-      branch: target.branch,
       sha: current.sha,
       message: `${HEADLINE}\n\nIt now matches the actions that the workflows use.`,
       content: toBase64(lockfile),

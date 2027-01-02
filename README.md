@@ -39,7 +39,9 @@ The app commits to the branch of the pull request, and never writes another file
 
 - a `uses:` line has to change as well, for example because a new `v4` becomes `v4.2.1`. With `narrow: false`, that `v4` stays as it is and the app can commit the lockfile.
 - the repository has no lockfile yet, but has to have one. The first lockfile locks every action, not only what the pull request changes.
-- the pull request comes from a fork or from the default branch, or it deletes the lockfile.
+- the pull request comes from the default branch, or it deletes the lockfile.
+- the pull request comes from a fork that does not allow edits by maintainers. With that box ticked, the app tries to commit to the fork's branch.
+- the author of the pull request has no write access to the repository. Pull requests of other apps are exempt.
 - the last commit changed nothing but the lockfile. Otherwise two tools that disagree could overwrite each other forever.
 - the app lacks the permission, or a rule of the repository refuses the commit.
 
