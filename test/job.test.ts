@@ -259,6 +259,7 @@ describe('a job', () => {
 });
 
 describe('a fix', () => {
+  const FORK = { id: 43, default_branch: 'main', name: 'demo-fork', owner: { login: 'someone' } };
   const outdated = {
     head: { [WORKFLOW]: RUN_ONLY, [LOCKFILE]: EMPTY_LOCK },
     main: { [LOCKFILE]: LOCK },
@@ -269,7 +270,9 @@ describe('a fix', () => {
   it('is committed to the branch of the pull request', async () => {
     const github = new FakeGitHub(outdated);
     expect(await run(github)).toBe('done');
-    expect(github.commits).toMatchObject([{ branch: 'feature', sha: 'blob' }]);
+    expect(github.commits).toMatchObject([
+      { repository: 'octo/demo', branch: 'feature', sha: 'blob' },
+    ]);
     expect(Buffer.from(github.commits[0]?.['content'] ?? '', 'base64').toString()).toBe(LOCK);
     expect(github.checkRuns).toMatchObject([
       { conclusion: 'neutral', output: { title: 'The lockfile was updated' } },
@@ -291,11 +294,14 @@ describe('a fix', () => {
     ],
     ['the pull request is closed', { pull: { state: 'closed' } }, 'is closed'],
     [
-      'it comes from a fork',
-      { pullHead: { repo: { id: 43, default_branch: 'main' } } },
-      'from a fork',
+      'it comes from a fork that doesn’t allow edits',
+      { pullHead: { repo: FORK } },
+      'does not allow edits by maintainers',
     ],
-    ['the fork is gone', { pullHead: { repo: null } }, 'from a fork'],
+    ['the fork is gone', { pullHead: { repo: null } }, 'a fork that is gone'],
+    ['the author can only read the repository', { authorPermission: 'read' }, 'no write access'],
+    ['the author can only triage', { authorPermission: 'none' }, 'no write access'],
+    ['GitHub doesn’t know the author', { authorPermission: null }, 'no write access'],
     ['it comes from the default branch', { pullHead: { ref: 'main' } }, 'default branch'],
     ['the branch moved', { pullHead: { sha: 'c'.repeat(40) } }, 'newer commit'],
     ['the last commit only wrote the lockfile', { lastCommit: [LOCKFILE] }, 'already updated'],
@@ -318,6 +324,42 @@ describe('a fix', () => {
       expect(summary).toMatch(/^The app didn’t commit this itself, because /);
       expect(summary).toContain(reason);
     }
+  });
+
+  it.each(['admin', 'write'])('is committed for an author with the permission %s', async (role) => {
+    const github = new FakeGitHub({ ...outdated, authorPermission: role });
+    await run(github);
+    expect(github.commits).toHaveLength(1);
+  });
+
+  it('is committed for another app’s pull request without asking what it may do', async () => {
+    const github = new FakeGitHub({
+      ...outdated,
+      authorPermission: 'none',
+      pull: { user: { login: 'renovate[bot]', type: 'Bot' } },
+    });
+    await run(github);
+    expect(github.commits).toHaveLength(1);
+    expect(github.permissionLookups).toBe(0);
+  });
+
+  it('is committed to a fork that allows edits, whatever its author may do', async () => {
+    const github = new FakeGitHub({
+      ...outdated,
+      authorPermission: 'read',
+      pullHead: { ref: 'main', repo: FORK },
+      pull: { maintainer_can_modify: true },
+    });
+    expect(await run(github)).toBe('done');
+    expect(github.commits).toMatchObject([
+      { repository: 'someone/demo-fork', branch: 'main', sha: 'blob' },
+    ]);
+    expect(github.permissionLookups).toBe(0);
+    // The token is still the one for the repository that the app is installed on.
+    expect(github.tokenRequests.at(-1)).toEqual({
+      repository_ids: [42],
+      permissions: { single_file: 'write', workflows: 'write' },
+    });
   });
 
   it('logs which permission GitHub misses', async () => {
