@@ -45,6 +45,8 @@ interface Deployment {
   readonly configPath: string;
   /** Whether the app says at its status addresses if it works. */
   readonly hasStatus: boolean;
+  /** Whether Cloudflare stores every request, with the sender's IP address, and some traces. */
+  readonly recordsRequests: boolean;
 }
 
 const LIVE: Deployment = {
@@ -54,6 +56,7 @@ const LIVE: Deployment = {
   limitNamespace: '6417192',
   configPath: '.github/actions-lock.yml',
   hasStatus: true,
+  recordsRequests: false,
 };
 
 /** The app that the live test deploys before each merge. The README describes it. */
@@ -64,6 +67,8 @@ const TEST: Deployment = {
   limitNamespace: '6417193',
   configPath: '.github/actions-lock-test.yml',
   hasStatus: false,
+  // Only the live test uses this app, and the records help to find out why it failed.
+  recordsRequests: true,
 };
 
 /** The mode of `cf build` and `cf deploy` that selects the test app. Vitest's own is `test`. */
@@ -88,20 +93,21 @@ function readDomains(): string[] {
 }
 
 function configure(deployment: Deployment) {
-  const { name, jobQueue, failedJobQueue, limitNamespace, configPath, hasStatus } = deployment;
+  const { name, jobQueue, failedJobQueue, limitNamespace, configPath, hasStatus, recordsRequests } =
+    deployment;
   return {
     name,
     entrypoint,
     compatibilityDate: '2026-12-17',
     domains: readDomains(),
     limits: { cpuMs: MAX_CPU_TIME },
-    // The app's own log lines say how each job went and name no person. Invocation logs would add
-    // the headers of every request, with the sender's IP address. Issues groups the errors, and
-    // keeps no IP address either.
+    // The app's own log lines say how each job went and name no person. Invocation logs add the
+    // headers of every request, with the sender's IP address, so the live app has none. Issues
+    // groups the errors, and keeps no IP address.
     observability: {
       enabled: true,
-      logs: { enabled: true, invocationLogs: false },
-      traces: { enabled: false },
+      logs: { enabled: true, invocationLogs: recordsRequests },
+      traces: { enabled: recordsRequests, headSamplingRate: 0.05 },
       issues: { enabled: true },
     },
     env: {
