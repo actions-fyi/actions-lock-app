@@ -210,7 +210,7 @@ export class TestRepository {
       per_page: '100',
     });
     const { check_runs: runs } = await this.#read<{ readonly check_runs: readonly CheckRun[] }>(
-      `/commits/${sha}/check-runs?${query}`,
+      `/commits/${sha}/check-runs?${query.toString()}`,
     );
     return runs;
   }

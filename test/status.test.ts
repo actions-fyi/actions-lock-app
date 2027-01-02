@@ -18,7 +18,9 @@ describe('the status', () => {
   const query = vi.fn<AnalyticsSQLBinding['query']>();
 
   // The cache outlives a test, so each has an address of its own.
-  beforeEach(() => void host++);
+  beforeEach(() => {
+    host++;
+  });
   afterEach(() => {
     query.mockReset();
     vi.restoreAllMocks();
